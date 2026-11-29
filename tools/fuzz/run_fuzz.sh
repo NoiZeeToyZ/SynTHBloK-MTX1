@@ -13,7 +13,9 @@ mkdir -p fuzz-logs
 # one shared sanitizer runtime: drop Rack's static libstdc++ / libgcc (and the GCC-only -fno-gnu-unique) from the SDK copy
 export CC=clang CXX=clang++
 sed -i 's/[[:space:]]*-static-libstdc++//g; s/[[:space:]]*-static-libgcc//g; s/[[:space:]]*-fno-gnu-unique//g' "$RACK_DIR/plugin.mk"
-if [ -n "${CI:-}" ]; then sudo apt-get install -y -qq libjack-jackd2-dev libpulse-dev libasound2-dev > /dev/null 2>&1 || true; fi
+# (Nov 29 2026) refresh the package list first: on a fresh runner image a stale list made this install fail silently
+if [ -n "${CI:-}" ]; then sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq libjack-jackd2-dev libpulse-dev libasound2-dev > /dev/null 2>&1 \
+  || { echo "STOPPED: could not install the jack / pulse / alsa dev packages"; exit 1; }; fi
 clang++ -std=c++11 -Wno-deprecated-declarations $SAN -march=nehalem -I"$RACK_DIR/include" -I"$RACK_DIR/dep/include" tools/fuzz/fuzz.cpp \
   -L"$RACK_DIR" -Wl,-rpath,"$RACK_DIR" -lRack -Wl,--allow-shlib-undefined -ljack -lpulse-simple -lpulse -lasound -ldl -pthread \
   -o fuzz-logs/fuzz 2>&1 | tail -20
