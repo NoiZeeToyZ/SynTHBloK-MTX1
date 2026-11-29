@@ -1,0 +1,37 @@
+# Fuzz test (NoiZee ToyZ): every module of this plugin under AddressSanitizer + UBSan with thousands of random actions
+# (tools/fuzz/fuzz.cpp, tools/fuzz/run_fuzz.sh). On every push and pull request, weekly with a new seed, and by hand.
+name: Fuzz
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '23 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rack SDK 2.6.4 (lin-x64)
+        run: |
+          curl -fsSL -o sdk.zip "https://vcvrack.com/downloads/Rack-SDK-2.6.4-lin-x64.zip"
+          unzip -q sdk.zip -d "$HOME" && rm sdk.zip
+          echo "RACK_DIR=$HOME/Rack-SDK" >> "$GITHUB_ENV"
+      - name: Fuzz every module
+        run: bash tools/fuzz/run_fuzz.sh
+      - name: Summary
+        if: always()
+        run: |
+          { echo "### Fuzz results"; echo '```'; cat fuzz-logs/fuzz.out 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-logs
+          path: fuzz-logs/
+          retention-days: 14

@@ -1,0 +1,15 @@
+# UBSan suppressions for the fuzzer: third-party code we don't maintain (PATCH GEN's QuickJS engine, vendor/quickjs)
+alignment:quickjs
+shift-base:quickjs
+shift-exponent:quickjs
+signed-integer-overflow:quickjs
+pointer-overflow:quickjs
+null:quickjs
+alignment:libregexp
+shift-base:libregexp
+signed-integer-overflow:libregexp
+alignment:libunicode
+shift-base:libunicode
+signed-integer-overflow:dtoa
+shift-base:dtoa
+alignment:dtoa
