@@ -1,5 +1,7 @@
 # SynTHBloK MTX-1
 
+[![Fuzz test](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml/badge.svg)](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml)
+
 A free VCV Rack 2 plugin by **NoiZee ToyZ** (part of the SynTHBloK series).
 
 ![MTX-1](images/Jam.png)
@@ -17,6 +19,10 @@ In VCV Rack 2: **Library**, search **SynTHBloK MTX-1**, **Add**.
 ```
 make RACK_DIR=/path/to/Rack-SDK   # or: make dist / make install
 ```
+
+## Testing
+
+Every module is fuzz-tested on each change and weekly: built with AddressSanitizer + UBSan and given thousands of random actions (knobs, 0-16 channel inputs, NaN / Inf voltages, sample-rate changes, reset / bypass, save + load). See the Fuzz badge above; run it yourself with `RACK_DIR=<Rack SDK> bash tools/fuzz/run_fuzz.sh` on Linux.
 
 ## Licence
 
