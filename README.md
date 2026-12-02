@@ -1,6 +1,6 @@
 # SynTHBloK MTX-1
 
-[![Fuzz test](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml/badge.svg)](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml)
+[![Support NoiZee ToyZ](https://img.shields.io/badge/%E2%99%A5%20Support-NoiZee%20ToyZ-ff8a1e)](https://donate.stripe.com/3cIaEX3c8cro4CY5AN4sE00) [![Fuzz test](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml/badge.svg)](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml)
 
 A free VCV Rack 2 plugin by **NoiZee ToyZ** (part of the SynTHBloK series).
 
