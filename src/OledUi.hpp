@@ -45,7 +45,7 @@ inline NVGcolor shift(NVGcolor c) {
 inline NVGcolor tRGB(unsigned char r, unsigned char g, unsigned char b) { return shift(nvgRGB(r, g, b)); }
 inline NVGcolor tRGBA(unsigned char r, unsigned char g, unsigned char b, unsigned char a) { return shift(nvgRGBA(r, g, b, a)); }
 inline NVGcolor amber(int a = 255) { return shift(nvgRGBA(255, 190, 90, a)); }
-inline NVGcolor dim() { return shift(nvgRGBA(255, 190, 90, 130)); }
+inline NVGcolor dim() { return shift(nvgRGBA(255, 190, 90, 185)); }   // polish Nov 29 2026: alpha 130 -> 185 = 3.75 -> 6.6:1 on the OLED body
 inline NVGcolor green() { return shift(nvgRGBA(120, 230, 90, 255)); }
 inline NVGcolor outline(int a = 80) { return shift(nvgRGBA(255, 180, 90, a)); }
 inline NVGcolor litFill() { return shift(nvgRGBA(255, 112, 15, 235)); }
@@ -100,12 +100,12 @@ inline void mtxTitle(NVGcontext* vg, const char* name) {
     nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE);
     nvgFontSize(vg, 11.f);
     nvgTextLetterSpacing(vg, 0.f);
-    nvgFillColor(vg, nvgRGB(0xff, 0xff, 0xff));
-    nvgText(vg, mm2px(8.5f), mm2px(3.5f), "SynTHBloK", NULL);
+    nvgFillColorRaw(vg, nztHdrTitle(nvgRGB(0xff, 0xff, 0xff)));   // LIGHT PANEL: the first mock-up's light header, title near-black
+    nvgText(vg, mm2px(11.5f), mm2px(3.5f), "SynTHBloK", NULL);   // polish Nov 29 2026: 8.5 -> 11.5 mm, clear of VCV's top-left screw spot
     nvgFontSize(vg, 10.f);
     nvgTextLetterSpacing(vg, 0.8f);
-    nvgFillColor(vg, shift(nvgRGB(0xff, 0x7a, 0x00)));
-    nvgText(vg, mm2px(8.5f), mm2px(6.4f), name, NULL);
+    nvgFillColor(vg, nztHdrOrange(shift(nvgRGB(0xff, 0x7a, 0x00))));
+    nvgText(vg, mm2px(11.5f), mm2px(6.4f), name, NULL);
     nvgTextLetterSpacing(vg, 0.f);
 }
 inline void midiMenu(midi::Port* port, const char* title) {
@@ -126,7 +126,10 @@ struct Box : TransparentWidget {
 // A button cell drawn in the lit layer. setTo >= 0: a press sets that value (lit while it holds it:
 // view / mode selectors); else latch toggles, or momentary (1 while held, so SchmittTriggers see a
 // press). green = lit green (RUN). jack: a patched input shows a dot; flash: lit while *flash > 0.
-struct Cell : app::ParamWidget {
+// (Dec 3 2026) stateId >= 0: the button shows that param and its own param is momentary; the module toggles stateId
+// on each press, so a MIDI-MAP'd controller button starts / stops RUN (a held CC no longer means "run while held").
+struct StateRedirect { int stateId = -1; };
+struct Cell : app::ParamWidget, StateRedirect {
     Module* module = NULL;
     const char* label = "";
     int setTo = -1;
@@ -138,6 +141,7 @@ struct Cell : app::ParamWidget {
         ParamQuantity* pq = getParamQuantity();
         if (!module || !pq) return setTo == 0 || green;
         if (flash && *flash > 0.f) return true;
+        if (stateId >= 0) return module->params[stateId].getValue() > 0.5f;   // (Dec 3 2026: RUN shows its state)
         if (setTo >= 0) return (int)std::round(pq->getValue()) == setTo;
         return pq->getValue() > 0.5f;
     }
@@ -169,9 +173,10 @@ struct Cell : app::ParamWidget {
     }
     void onButton(const ButtonEvent& e) override {
         if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
+            if (module && getParamQuantity()) APP->scene->rack->setTouchedParam(this);   // MIDI-MAP / MIDI-CAT learn (Dec 3 2026, RdUi's fix): this click skips ParamWidget::onButton, which is where Rack does it
             if (ParamQuantity* pq = getParamQuantity()) {
                 if (setTo >= 0) pq->setValue((float)setTo);
-                else pq->setValue(latch ? (pq->getValue() > 0.5f ? 0.f : 1.f) : 1.f);
+                else pq->setValue(latch && stateId < 0 ? (pq->getValue() > 0.5f ? 0.f : 1.f) : 1.f);
             }
             e.consume(this);
             return;
@@ -180,9 +185,18 @@ struct Cell : app::ParamWidget {
     }
     void onDragStart(const DragStartEvent& e) override {}
     void onDragEnd(const DragEndEvent& e) override {
-        if (setTo < 0 && !latch && e.button == GLFW_MOUSE_BUTTON_LEFT)
+        if (setTo < 0 && (!latch || stateId >= 0) && e.button == GLFW_MOUSE_BUTTON_LEFT)
             if (ParamQuantity* pq = getParamQuantity()) pq->setValue(0.f);
     }
 };
 
+
+// (Dec 3 2026) Point every RUN button of a module widget at its momentary proxy param (see StateRedirect).
+inline int redirectRun(app::ModuleWidget* mw, int runId, int proxyId) {
+    int n = 0;
+    for (app::ParamWidget* pw : mw->getParams())
+        if (pw->paramId == runId)
+            if (StateRedirect* r = dynamic_cast<StateRedirect*>(pw)) { pw->paramId = proxyId; r->stateId = runId; pw->initParamQuantity(); n++; }
+    return n;
+}
 } // namespace oled

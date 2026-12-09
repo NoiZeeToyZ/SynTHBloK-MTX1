@@ -6,6 +6,9 @@
 // The COMPOSER claims the slot from its process() and lets go when bypassed or deleted; the members only read it
 // and leave PLAY presses for the COMPOSER to take in its own process(), so nothing crosses threads unguarded.
 // One object per Rack process (SharedSlot.hpp), so the free MTX-8 finds a COMPOSER in the paid plugin.
+// (Dec 3 2026, Nick: "composer works the way it's supposed to, but PLAY still works when the other modules are synced")
+// A COMPOSER whose CLOCK jack is patched follows another module's clock (e.g. MTX-1's CLOCK OUT): then PLAY is the
+// module's own again (the module that has the JAM starts / stops, the COMPOSER follows its clock). (Slot v2: new name.)
 // GPL-3.0-or-later like the free singles.
 #include <atomic>
 #include <cstdint>
@@ -17,34 +20,37 @@ struct Slot {
     std::atomic<int64_t> composer{-1};   // module id of the COMPOSER in the patch (-1: none)
     std::atomic<bool> running{false};    // its RUN
     std::atomic<int> presses{0};         // PLAY presses waiting for it
+    std::atomic<bool> clocked{false};    // its CLOCK jack is patched: it follows, so PLAY stays the module's own
 };
-inline Slot& slot() { static Slot* s = sharedslot::get<Slot>("SYNTHBLOK_SONGPLAY_1"); return *s; }
+inline Slot& slot() { static Slot* s = sharedslot::get<Slot>("SYNTHBLOK_SONGPLAY_2"); return *s; }
 
 // --- the COMPOSER, every sample: publishes its RUN; true = PLAY was pressed (an odd number of times): toggle RUN
-inline bool composerPoll(int64_t id, bool running) {
+inline bool composerPoll(int64_t id, bool running, bool clocked = false) {
     Slot& s = slot();
     int64_t none = -1;
     s.composer.compare_exchange_strong(none, id);
     if (s.composer.load() != id) return false;   // another COMPOSER has it (the first one in the patch)
     s.running.store(running);
+    s.clocked.store(clocked);
     return (s.presses.exchange(0) & 1) != 0;
 }
 inline void composerLeave(int64_t id) {
     Slot& s = slot();
     int64_t me = id;
-    if (s.composer.compare_exchange_strong(me, -1)) { s.running.store(false); s.presses.store(0); }
+    if (s.composer.compare_exchange_strong(me, -1)) { s.running.store(false); s.presses.store(0); s.clocked.store(false); }
 }
 
 // --- the members
 inline bool present() { return slot().composer.load() >= 0; }
+inline bool conducts() { return present() && !slot().clocked.load(); }   // the COMPOSER runs on its own clock
 // the controller's PLAY: true = it went to the COMPOSER (the module does nothing itself)
 inline bool pressPlay() {
-    if (!present()) return false;
+    if (!conducts()) return false;   // no COMPOSER, or it follows a clock: PLAY is the module's own
     slot().presses.fetch_add(1);
     return true;
 }
 // the PLAY light: the COMPOSER's run state when there is one, else the module's own
-inline int light(int own) { return present() ? (slot().running.load() ? 127 : 0) : own; }
+inline int light(int own) { return conducts() ? (slot().running.load() ? 127 : 0) : own; }
 
 }  // namespace songplay
 
