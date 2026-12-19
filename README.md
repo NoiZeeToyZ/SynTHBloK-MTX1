@@ -1,29 +1,9 @@
-# SynTHBloK MTX-1
+# SynTHBloK-MTX1: moved
 
-[![Fuzz test](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml/badge.svg)](https://github.com/NoiZeeToyZ/SynTHBloK-MTX1/actions/workflows/fuzz.yml)
+This module is now part of **[SynTHBloK](https://github.com/NoiZeeToyZ/SynTHBloK)**, one free VCV Rack 2 plugin with every
+free NoiZee ToyZ module in it (GPL-3.0). This one-module plugin is no longer updated.
 
-A free VCV Rack 2 plugin by **NoiZee ToyZ** (part of the SynTHBloK series).
+- Source, releases and issues: **https://github.com/NoiZeeToyZ/SynTHBloK**
+- Download (Windows, Mac, Linux): **https://noizeetoyz.liquidnick.com/modules.html**, or add **SynTHBloK** from Rack's Library menu
 
-![MTX-1](images/Jam.png)
-
-| Module | What it does |
-|---|---|
-| **MTX-1** | Maschine JAM controller: 8x8 pad trigger sequencer with 8 patterns, plus the 8 touch strips as CV outputs with 8 banks; JAM lights follow the module |
-
-## Install
-
-In VCV Rack 2: **Library**, search **SynTHBloK MTX-1**, **Add**.
-
-## Build
-
-```
-make RACK_DIR=/path/to/Rack-SDK   # or: make dist / make install
-```
-
-## Testing
-
-Every module is fuzz-tested on each change and weekly: built with AddressSanitizer + UBSan and given thousands of random actions (knobs, 0-16 channel inputs, NaN / Inf voltages, sample-rate changes, reset / bypass, save + load). See the Fuzz badge above. It uses the public [Fuzzy Wuzzy Bear](https://github.com/NoiZeeToyZ/vcv-fuzz-action) GitHub Action.
-
-## Licence
-
-GPL-3.0-or-later (see `LICENSE.txt`). The SynTHBloK and NoiZee ToyZ names and logos are not covered by the licence.
+Please remove the old `SynTHBloK-MTX1` plugin when you install SynTHBloK (the SynTHBloK installer does it for you), so MTX1 doesn't show up twice.
