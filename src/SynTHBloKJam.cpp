@@ -15,6 +15,7 @@
 #include "JamOwner.hpp"
 #include "TempoLink.hpp"
 #include "OledUi.hpp"
+#include "BoldFont.hpp"    // POLISH LOOK: the bold header title
 #include "GridPort.hpp"
 #include "SongPlay.hpp"
 #include "SongLink.hpp"   // (Nov 30 2026, Nick: "set up the COMPOSER to trigger the MTX-1") a COMPOSER row: its banks per section
@@ -133,6 +134,7 @@ struct SynTHBloKJam : Module, songlink::Member {
 
     // Shown on the panel: RUN/RESET light from their jacks when patched, clock tempo on the display.
     bool running = true;
+    bool runOnWas = false;   // RUN last sample (stop = reset, Dec 17 2026)
     float resetFlash = 0.f;
     float sinceClock = 1e9f, clockPeriod = 0.f;
 
@@ -231,7 +233,7 @@ struct SynTHBloKJam : Module, songlink::Member {
         if (cc == CC_MUTE) { muteHeld = down; return; }
         if (!down) return;
         switch (cc) {
-            case CC_SONG: for (int p = 0; p < 8; p++) clearPattern(p); break;
+            case CC_SONG: randomPattern(curPat()); break;   // (Dec 17 2026, Nick) JAM SONG = the RAND button
             case CC_CLEAR: clearPattern(curPat()); break;
             case CC_DUPLICATE: {
                 int from = curPat(), to = (from + 1) % 8;
@@ -242,7 +244,7 @@ struct SynTHBloKJam : Module, songlink::Member {
             case CC_DOWN: stepParam(LEN_PARAM, -1, 1, 8, false); break;
             case CC_LEFT: stepParam(BANK_PARAM, -1, 1, 8, false); break;
             case CC_RIGHT: stepParam(BANK_PARAM, 1, 1, 8, false); break;
-            case CC_PLAY: if (songplay::pressPlay()) break; params[RUN_PARAM].setValue(params[RUN_PARAM].getValue() > 0.5f ? 0.f : 1.f); break;   // with a COMPOSER: its RUN (SongPlay.hpp)
+            case CC_PLAY: if (songplay::pressPlay(songOwner.load())) break; params[RUN_PARAM].setValue(params[RUN_PARAM].getValue() > 0.5f ? 0.f : 1.f); break;   // with a COMPOSER: its RUN (SongPlay.hpp)
             case CC_REC: params[LEARN_PARAM].setValue(params[LEARN_PARAM].getValue() > 0.5f ? 0.f : 1.f); break;
             case CC_PREV: stepParam(PAT_PARAM, -1, 1, 8, true); break;
             case CC_NEXT: stepParam(PAT_PARAM, 1, 1, 8, true); break;
@@ -282,7 +284,7 @@ struct SynTHBloKJam : Module, songlink::Member {
         if (idx == kKnobLed) return (int)std::round(params[KNOB_PARAM].getValue() * 127.f);
         if (idx >= 88) {
             switch (kBtnCC[idx - 88]) {
-                case CC_PLAY: return songplay::light(running ? 127 : 0);   // the COMPOSER's RUN when there is one
+                case CC_PLAY: return songplay::light(running ? 127 : 0, songOwner.load());   // the COMPOSER's RUN when there is one
                 case CC_REC: return params[LEARN_PARAM].getValue() > 0.5f ? 127 : 0;
                 case CC_TEMPO: return resetFlash > 0.f ? 127 : 0;
                 case CC_GRID: return params[RANGE_PARAM].getValue() > 0.5f ? 127 : 0;
@@ -414,6 +416,10 @@ struct SynTHBloKJam : Module, songlink::Member {
         if (runTrig.process(inputs[RUN_INPUT].getVoltage()))
             params[RUN_PARAM].setValue(params[RUN_PARAM].getValue() > 0.5f ? 0.f : 1.f);
         running = params[RUN_PARAM].getValue() > 0.5f;
+        // RUN = STOP + RESET (Dec 17 2026, Nick: as the COMPOSER / RANDROYD): stopping (RUN button, JAM PLAY, RUN jack, the
+        // COMPOSER's SONG CLOCK) sends the playhead home, so the next RUN starts on step 1. Local only: no TEMPO LINK reset.
+        if (runOnWas && !running) { step = -1; pendingReset = true; swingWait = 0.f; }
+        runOnWas = running;
         bool rst = rstTrig.process(inputs[RESET_INPUT].getVoltage()) | rstBtnTrig.process(params[RESET_PARAM].getValue()) | jamReset;
         jamReset = false;
         // TEMPO LINK (Nov 16 2026, Nick: "lock them"): with CLOCK unpatched, one shared clock with MTX-8 & co.; a RESET
@@ -561,23 +567,42 @@ static const NVGcolor kPatInk[8] = {
     nvgRGB(0xff, 0x5a, 0x1e), nvgRGB(0xff, 0x38, 0x14), nvgRGB(0xff, 0x2d, 0x24), nvgRGB(0xff, 0x26, 0x4e)};
 static inline NVGcolor patInk(int i, bool sel) { return !sel ? kPatInk[i] : i >= 5 ? nvgRGB(0xff, 0xf4, 0xe8) : nvgRGB(0x10, 0x10, 0x10); }
 
-// Selected = filled in its on colour with a dark label; others = outline and label in its colour.
+// POLISH LOOK (Dec 16 2026, Nick's approved mock-up Jam_polish_v1): MTX-DRUM's look (mocks/POLISH_STANDARD.md), as
+// PolishTheme.hpp gives the paid MTX modules. This file can't include that header (it needs Matrix8_ui.hpp, whose JAM
+// names clash with this file's own copies), so the same colours and parts are local here: one accent #ff7a00 for lit /
+// selected / on things, value arcs and strip fills; everything else neutral grey; no outlines or frames. Like MTX-DRUM,
+// the code below draws its colours as given (no light-panel remap); the panel captions (JLabel) still follow the light face.
+#undef nvgFillColor
+#undef nvgStrokeColor
+static inline NVGcolor m1Grey(int v, int a = 255) { return nvgRGBA(v, v, v, a); }
+static inline NVGcolor m1Acc(int a = 255) { return oled::shift(nvgRGBA(0xff, 0x7a, 0x00, a)); }   // the one accent (BACKDROP themes still turn it)
+static inline NVGcolor m1Txt(int a = 255) { return m1Grey(0xd6, a); }   // screen values / unlit key labels: light grey
+static inline NVGcolor m1Dim() { return m1Grey(0x9a); }                 // screen names: mid grey
+static inline NVGcolor m1Off() { return nvgRGB(0x2c, 0x2c, 0x2e); }      // unlit key / cell
+static inline NVGcolor m1Idle() { return nvgRGB(0x2a, 0x2a, 0x2d); }     // unlit pad / pattern / bank / RAND button
+static inline NVGcolor m1Ink() { return nvgRGBA(20, 10, 2, 255); }       // label on a lit key
+static inline NVGcolor m1Screen() { return nvgRGB(0x0f, 0x0f, 0x10); }   // screen body: near-black neutral
+static inline void m1ScreenBox(const widget::Widget::DrawArgs& args, float W, float H, float r) {
+    nvgBeginPath(args.vg);
+    nvgRoundedRect(args.vg, 0.f, 0.f, W, H, r);
+    nvgFillColor(args.vg, m1Screen());
+    nvgFill(args.vg);
+}
+
+// Selected = filled orange with a dark label; others = filled grey with a grey label (POLISH LOOK: no outline).
 static void drawColorButton(const widget::Widget::DrawArgs& args, Vec size, int i, bool sel, char ch, float fontSize) {
-    NVGcolor col = sel ? kPatOnColor[i] : kPatColor[i];
+    (void) i;
     nvgBeginPath(args.vg);
     nvgRoundedRect(args.vg, 0.f, 0.f, size.x, size.y, 1.4f);
-    nvgFillColor(args.vg, sel ? col : kIdle);
+    nvgFillColor(args.vg, sel ? m1Acc() : m1Idle());
     nvgFill(args.vg);
-    nvgStrokeColor(args.vg, col);
-    nvgStrokeWidth(args.vg, sel ? 1.2f : 0.8f);
-    nvgStroke(args.vg);
     std::shared_ptr<window::Font> font = APP->window->uiFont;
     if (!ch || !font) return;
     char label[2] = {ch, 0};
     nvgFontFaceId(args.vg, font->handle);
     nvgFontSize(args.vg, fontSize);
     nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-    nvgFillColor(args.vg, patInk(i, sel));
+    nvgFillColor(args.vg, sel ? nvgRGB(0x10, 0x10, 0x10) : nvgRGB(0xbb, 0xbb, 0xbb));
     nvgText(args.vg, size.x * 0.5f, size.y * 0.5f, label, NULL);
 }
 
@@ -586,26 +611,35 @@ struct JSPad : app::ParamWidget {   // a param (Dec 3 2026): MIDI-MAP can learn 
     int r = 0, c = 0;
     JSPad() { box.size = mm2px(Vec(6.6f, 6.6f)); }
     void draw(const DrawArgs& args) override {
+        NztAccentOff fireOff; const int fireP = mod ? clamp(mod->curPat(), 0, 7) : 0;   // BANK COLOURS (Dec 17 2026, Nick): the pads take the current pattern's colour; empty pads softly lit, hits bright with a glow
         bool on = mod ? mod->pat[mod->curPat()][r][c] : ((r == 0 && (c % 4) == 0) || (r == 1 && c == 4) || (r == 3 && (c % 2) == 1));
         bool playing = mod && mod->step >= 0 && mod->step == c;
         // All pads take the loaded page's colour; empty pads look like that page button's
         // off state (dark fill, coloured outline), hits are filled.
         int p = mod ? mod->curPat() : 0;
-        NVGcolor col = kPatColor[p], onCol = kPatOnColor[p];
+        // POLISH LOOK: one orange on every page, unlit = filled grey, no outline; an accented step's column is a lighter
+        // grey (was a soft white outline) and its hits get a light core, as on MTX-DRUM
+        bool accented = mod ? mod->acc[p][c] : (c % 4 == 0);
+        NVGcolor idle = accented ? nvgRGB(0x3a, 0x3a, 0x3e) : m1Idle(), col = nztBankCol(fireP), onCol = col;
+        idle = nvgLerpRGBA(idle, nztBankCol(fireP), 0.16f); onCol = nvgLerpRGBA(onCol, nvgRGB(0xff, 0xff, 0xff), 0.15f);   // BANK COLOURS: soft-lit empties, bright hits
         if (mod && !mod->trackOn(r)) {   // muted track: faded
-            col = nvgLerpRGBA(kIdle, col, 0.35f);
-            onCol = nvgLerpRGBA(kIdle, onCol, 0.35f);
+            col = nvgLerpRGBA(idle, col, 0.35f);
+            onCol = nvgLerpRGBA(idle, onCol, 0.35f);
         }
+        if (on) nztPadGlow(args.vg, box.size, onCol);   // BANK COLOURS: a lit hit glows
         nvgBeginPath(args.vg);
         nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.6f);
-        NVGcolor fill = on ? onCol : kIdle;
-        if (playing) fill = on ? nvgLerpRGBA(onCol, nvgRGB(0xff, 0xff, 0xff), 0.55f) : nvgLerpRGBA(kIdle, col, 0.45f);
+        NVGcolor fill = on ? onCol : idle;
+        if (playing) fill = on ? nvgLerpRGBA(onCol, nvgRGB(0xff, 0xff, 0xff), 0.55f) : nvgLerpRGBA(idle, col, 0.45f);
         nvgFillColor(args.vg, fill);
         nvgFill(args.vg);
-        bool accented = mod ? mod->acc[p][c] : (c % 4 == 0);
-        nvgStrokeColor(args.vg, accented ? nvgRGBA(0xff, 0xff, 0xff, 0xb0) : col);   // an accented step: soft white edges down its column
-        nvgStrokeWidth(args.vg, accented ? 0.9f : 0.8f);
-        nvgStroke(args.vg);
+        if (on && accented) {
+            float m = box.size.x * 0.3f;
+            nvgBeginPath(args.vg);
+            nvgRoundedRect(args.vg, m, m, box.size.x - 2.f * m, box.size.y - 2.f * m, 0.8f);
+            nvgFillColor(args.vg, nvgLerpRGBA(onCol, nvgRGB(0xff, 0xf4, 0xd0), 0.75f));
+            nvgFill(args.vg);
+        }
         ParamWidget::draw(args);   // MIDI-MAP indicator
     }
     void onButton(const ButtonEvent& e) override {
@@ -671,14 +705,14 @@ struct JMidiDisplay : TransparentWidget {
         if (!bare) {
             nvgBeginPath(args.vg);
             nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 2.f);
-            nvgFillColor(args.vg, nvgRGBA(14, 9, 3, 255));
+            nvgFillColor(args.vg, m1Screen());
             nvgFill(args.vg);
         }
         nvgBeginPath(args.vg);
         nvgMoveTo(args.vg, 5.f, H * 0.5f);
         nvgLineTo(args.vg, W - 5.f, H * 0.5f);
         nvgStrokeWidth(args.vg, 0.6f);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, 40));
+        nvgStrokeColor(args.vg, m1Grey(0xb4, 40));
         nvgStroke(args.vg);
         std::shared_ptr<window::Font> font = APP->window->uiFont;
         if (font) {
@@ -688,12 +722,7 @@ struct JMidiDisplay : TransparentWidget {
             drawPort(args, out, "MIDI OUT", H * 0.5f, W, H * 0.5f);
             nvgResetScissor(args.vg);
         }
-        if (bare) return;
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.5f, 0.5f, W - 1.f, H - 1.f, 2.f);
-        nvgStrokeWidth(args.vg, 0.8f);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, 80));
-        nvgStroke(args.vg);
+        // POLISH LOOK: no frame
     }
     void drawPort(const DrawArgs& args, midi::Port* port, const char* title, float y, float W, float h) {
         std::string drv = "", dev = "(no device)";
@@ -701,7 +730,7 @@ struct JMidiDisplay : TransparentWidget {
             if (midi::Driver* d = port->getDriver()) drv = d->getName();
             if (port->getDeviceId() >= 0) dev = port->getDeviceName(port->getDeviceId());
         } else dev = "Maschine Jam - 1";
-        NVGcolor dim = nvgRGBA(255, 190, 90, 130);
+        NVGcolor dim = m1Dim();
         nvgFontSize(args.vg, 6.5f);
         nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
         nvgFillColor(args.vg, dim);
@@ -710,7 +739,7 @@ struct JMidiDisplay : TransparentWidget {
         nvgText(args.vg, W - 5.f, y + h * 0.3f, drv.c_str(), NULL);
         nvgFontSize(args.vg, 8.5f);
         nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, nvgRGBA(255, 190, 90, 255));
+        nvgFillColor(args.vg, m1Txt());
         nvgText(args.vg, 5.f, y + h * 0.68f, dev.c_str(), NULL);
     }
     void onButton(const ButtonEvent& e) override {
@@ -732,7 +761,7 @@ struct JPatBtn : app::ParamWidget {   // a param (Dec 3 2026): MIDI-MAP can lear
     JPatBtn() { box.size = mm2px(Vec(6.6f, 6.6f)); }
     void draw(const DrawArgs& args) override {
         bool sel = mod ? mod->curPat() == p : p == 0;
-        drawColorButton(args, box.size, p, sel, (char)('1' + p), 11.f);
+        { char jl[2] = {(char)('1' + p), 0}; nztBankButton(args, box.size, p, sel, jl, 11.f); }   // BANK COLOURS (Dec 17 2026)
         ParamWidget::draw(args);   // MIDI-MAP indicator
     }
     void onButton(const ButtonEvent& e) override {
@@ -775,17 +804,11 @@ struct JStrip : app::ParamWidget {   // a param (Dec 3 2026): MIDI-MAP can learn
         nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.6f);
         nvgFillColorRaw(args.vg, nvgRGB(0x14, 0x14, 0x14));   // LIGHT PANEL: strips stay dark
         nvgFill(args.vg);
-        NVGcolor col = kPatOnColor[mod ? mod->bank() : 0];   // strips take the selected bank's colour
         float v = get(), h = (box.size.y - 3.f) * v;
         nvgBeginPath(args.vg);
         nvgRoundedRect(args.vg, 1.5f, box.size.y - 1.5f - h, box.size.x - 3.f, h, 1.f);
-        nvgFillColor(args.vg, col);
+        nvgFillColor(args.vg, m1Acc());   // POLISH LOOK: orange fill, no frame
         nvgFill(args.vg);
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.6f);
-        nvgStrokeColor(args.vg, nvgLerpRGBA(kIdle, col, 0.45f));
-        nvgStrokeWidth(args.vg, 0.8f);
-        nvgStroke(args.vg);
         ParamWidget::draw(args);   // MIDI-MAP indicator
     }
     void onButton(const ButtonEvent& e) override {
@@ -808,7 +831,7 @@ struct JBankSq : app::ParamWidget {   // a param (Dec 3 2026): MIDI-MAP can lear
     JBankSq() { box.size = mm2px(Vec(4.8f, 6.6f)); }
     void draw(const DrawArgs& args) override {
         bool sel = mod ? mod->bank() == b : b == 0;
-        drawColorButton(args, box.size, b, sel, (char)('A' + b), 9.f);
+        { char jl[2] = {(char)('A' + b), 0}; nztBankButton(args, box.size, b, sel, jl, 9.f); }   // BANK COLOURS (Dec 17 2026)
         ParamWidget::draw(args);   // MIDI-MAP indicator
     }
     void onButton(const ButtonEvent& e) override {
@@ -832,7 +855,7 @@ struct JLabel : TransparentWidget {
         nvgFontSize(args.vg, 7.f);
         nvgTextLetterSpacing(args.vg, 0.6f);
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, nvgRGB(0xbb, 0xbb, 0xbb));
+        nztFillColorMapped(args.vg, nvgRGB(0xbb, 0xbb, 0xbb));   // (light face: mapped, as before)
         nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.5f, text.c_str(), NULL);
     }
 };
@@ -857,19 +880,16 @@ struct JAmberBtn : app::ParamWidget, oled::StateRedirect {
         return pq && pq->getValue() > 0.5f;
     }
     void draw(const DrawArgs& args) override {
-        bool on = lit();
-        NVGcolor onFill = green ? nvgRGBA(120, 230, 90, 235) : nvgRGBA(255, 112, 15, 235);
+        bool on = lit();   // POLISH LOOK: lit = filled orange with dark ink (RUN too), unlit = filled grey, no outline
+        if (nztTransportKey(args, box.size, label, on, fontSize, jackPatched())) return;   // TRANSPORT KEYS (Dec 18 2026)
         nvgBeginPath(args.vg);
         nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.4f);
-        nvgFillColor(args.vg, on ? onFill : nvgRGBA(40, 25, 8, 255));
+        nvgFillColor(args.vg, on ? m1Acc() : m1Off());
         nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, on ? 255 : 120));
-        nvgStrokeWidth(args.vg, on ? 1.2f : 0.8f);
-        nvgStroke(args.vg);
         if (jackPatched()) {
             nvgBeginPath(args.vg);
             nvgCircle(args.vg, box.size.x - 2.6f, 2.6f, 1.3f);
-            nvgFillColor(args.vg, on ? nvgRGBA(20, 10, 2, 255) : nvgRGBA(255, 190, 90, 255));
+            nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
             nvgFill(args.vg);
         }
         std::shared_ptr<window::Font> font = APP->window->uiFont;
@@ -877,7 +897,7 @@ struct JAmberBtn : app::ParamWidget, oled::StateRedirect {
         nvgFontFaceId(args.vg, font->handle);
         nvgFontSize(args.vg, fontSize);
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, on ? nvgRGBA(20, 10, 2, 255) : nvgRGBA(255, 190, 90, 255));
+        nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
         nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.5f, label, NULL);
     }
     void onButton(const ButtonEvent& e) override {
@@ -907,20 +927,13 @@ struct M1RandBtn : app::ParamWidget {
         if (layer != 1) return;
         ParamQuantity* pq = getParamQuantity();
         bool held = pq && pq->getValue() > 0.5f;
-        NVGcolor g = nvgRGB(120, 230, 90);
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.4f);
-        nvgFillColor(args.vg, held ? g : nvgRGB(0x1c, 0x1c, 0x1c));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, g);
-        nvgStrokeWidth(args.vg, held ? 1.2f : 0.8f);
-        nvgStroke(args.vg);
+        drawColorButton(args, box.size, 0, held, 0, 6.f);   // POLISH LOOK: filled grey, orange while held (was green)
         std::shared_ptr<window::Font> font = APP->window->uiFont;
         if (!font) return;
         nvgFontFaceId(args.vg, font->handle);
         nvgFontSize(args.vg, 6.f);
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, held ? nvgRGB(0x10, 0x10, 0x10) : g);
+        nvgFillColor(args.vg, held ? nvgRGB(0x10, 0x10, 0x10) : nvgRGB(0xbb, 0xbb, 0xbb));
         nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.5f, "RAND", NULL);
     }
     void step() override {
@@ -964,13 +977,7 @@ struct M1RandBtn : app::ParamWidget {
 struct M1DirScreen : app::ParamWidget {
     SynTHBloKJam* jam = NULL;
     void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.6f);
-        nvgFillColor(args.vg, nvgRGBA(14, 9, 3, 255));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 160, 40, 90));
-        nvgStrokeWidth(args.vg, 0.8f);
-        nvgStroke(args.vg);
+        m1ScreenBox(args, box.size.x, box.size.y, 1.6f);   // POLISH LOOK: near-black, no outline
     }
     void drawLayer(const DrawArgs& args, int layer) override {
         ParamWidget::drawLayer(args, layer);
@@ -984,13 +991,13 @@ struct M1DirScreen : app::ParamWidget {
         nvgFontSize(args.vg, 8.5f);
         nvgTextLetterSpacing(args.vg, 1.f);
         nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, nvgRGBA(255, 190, 90, 255));
+        nvgFillColor(args.vg, m1Txt());
         nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.53f, N[d], NULL);
         if (cv) {
             nvgFontSize(args.vg, 5.f);
             nvgTextLetterSpacing(args.vg, 0.3f);
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
-            nvgFillColor(args.vg, nvgRGBA(255, 190, 90, 130));
+            nvgFillColor(args.vg, m1Dim());
             nvgText(args.vg, box.size.x - 2.f, box.size.y * 0.53f, "CV", NULL);
         }
     }
@@ -1035,13 +1042,7 @@ struct M1LinkScreen : OpaqueWidget {
     SynTHBloKJam* module = NULL;
     static constexpr float TOP = 0.26f;   // of the height: the LINK title above the rows
     void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.6f);
-        nvgFillColor(args.vg, nvgRGBA(14, 9, 3, 255));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 160, 40, 90));
-        nvgStrokeWidth(args.vg, 0.8f);
-        nvgStroke(args.vg);
+        m1ScreenBox(args, box.size.x, box.size.y, 1.6f);   // POLISH LOOK: near-black, no outline
     }
     void drawLayer(const DrawArgs& args, int layer) override {
         if (layer != 1) return;
@@ -1053,18 +1054,18 @@ struct M1LinkScreen : OpaqueWidget {
         nvgFontFaceId(vg, font->handle);
         nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         nvgFontSize(vg, 5.5f); nvgTextLetterSpacing(vg, 0.6f);
-        nvgFillColor(vg, nvgRGBA(255, 190, 90, 130));
+        nvgFillColor(vg, m1Dim());
         nvgText(vg, W * 0.5f, H * TOP * 0.55f, "LINK", NULL);
         static const char* N[4] = {"TEMPO", "SWING", "LENGTH", "CHANCE"};
         for (int i = 0; i < 4; i++) {
             bool on = mask >> i & 1;
             float y = H * TOP + rowH * (i + 0.5f);
             nvgBeginPath(vg); nvgCircle(vg, 4.f, y, 1.4f);
-            if (on) { nvgFillColor(vg, nvgRGB(255, 170, 60)); nvgFill(vg); }
-            else { nvgStrokeColor(vg, nvgRGBA(255, 190, 90, 100)); nvgStrokeWidth(vg, 0.6f); nvgStroke(vg); }
+            if (on) { nvgFillColor(vg, m1Acc()); nvgFill(vg); }   // POLISH LOOK: linked = orange dot, else a grey ring
+            else { nvgStrokeColor(vg, m1Grey(0x9a, 153)); nvgStrokeWidth(vg, 0.6f); nvgStroke(vg); }
             nvgFontSize(vg, 5.8f); nvgTextLetterSpacing(vg, 0.3f);
             nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-            nvgFillColor(vg, on ? nvgRGBA(255, 190, 90, 255) : nvgRGBA(255, 190, 90, 110));
+            nvgFillColor(vg, on ? m1Txt() : m1Grey(0x9a, 191));
             nvgText(vg, 7.5f, y, N[i], NULL);
         }
     }
@@ -1086,19 +1087,11 @@ struct M1Screen : TransparentWidget {
     void drawLayer(const DrawArgs& args, int layer) override {
         if (layer != 1) return;
         float W = box.size.x, H = box.size.y;
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 2.f);
-        nvgFillColor(args.vg, nvgRGBA(14, 9, 3, 255));
-        nvgFill(args.vg);
+        m1ScreenBox(args, W, H, 2.f);   // POLISH LOOK: near-black, no frame; the rule stays (grey)
         nvgBeginPath(args.vg);
         nvgMoveTo(args.vg, 5.f, split); nvgLineTo(args.vg, W - 5.f, split);
         nvgStrokeWidth(args.vg, 0.8f);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, 70));
-        nvgStroke(args.vg);
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.5f, 0.5f, W - 1.f, H - 1.f, 2.f);
-        nvgStrokeWidth(args.vg, 0.8f);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, 80));
+        nvgStrokeColor(args.vg, m1Grey(0xb4, 70));
         nvgStroke(args.vg);
     }
 };
@@ -1117,18 +1110,15 @@ struct M1LoopArrow : app::ParamWidget {   // a param (Dec 3 2026): MIDI-MAP can 
         bool on = flash > 0.f;
         nvgBeginPath(args.vg);
         nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 1.4f);
-        nvgFillColor(args.vg, on ? nvgRGBA(255, 112, 15, 235) : nvgRGBA(40, 25, 8, 255));
+        nvgFillColor(args.vg, on ? m1Acc() : m1Off());   // POLISH LOOK: filled, no frame
         nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, on ? 255 : 120));
-        nvgStrokeWidth(args.vg, on ? 1.2f : 0.8f);
-        nvgStroke(args.vg);
         float cx = W * 0.5f, cy = H * 0.5f, s = std::min(W, H) * 0.22f;
         nvgBeginPath(args.vg);
         nvgMoveTo(args.vg, cx, cy - dir * s);
         nvgLineTo(args.vg, cx + s * 1.2f, cy + dir * s);
         nvgLineTo(args.vg, cx - s * 1.2f, cy + dir * s);
         nvgClosePath(args.vg);
-        nvgFillColor(args.vg, on ? nvgRGBA(20, 10, 2, 255) : nvgRGBA(255, 190, 90, 255));
+        nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
         nvgFill(args.vg);
         flash = std::max(0.f, flash - 0.1f);
         ParamWidget::draw(args);   // MIDI-MAP indicator
@@ -1153,10 +1143,7 @@ struct M1LoopDisplay : OpaqueWidget {
     int half() { return (maxLen > 8 && module && module->step >= 8) ? 8 : 0; }
     void draw(const DrawArgs& args) override {
         float W = box.size.x, H = box.size.y;
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 2.f);
-        nvgFillColor(args.vg, nvgRGBA(14, 9, 3, 255));
-        nvgFill(args.vg);
+        m1ScreenBox(args, W, H, 2.f);   // POLISH LOOK: near-black, no frame
         int n = len();
         int step = module ? module->step : 2;
         bool run = module ? module->running : true;
@@ -1167,7 +1154,7 @@ struct M1LoopDisplay : OpaqueWidget {
             nvgFontFaceId(args.vg, font->handle);
             nvgFontSize(args.vg, 11.f);
             nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
-            nvgFillColor(args.vg, nvgRGBA(255, 190, 90, 255));
+            nvgFillColor(args.vg, m1Txt());
             nvgText(args.vg, W * 0.5f, top, b, NULL);
             top += 12.f;
         }
@@ -1178,14 +1165,9 @@ struct M1LoopDisplay : OpaqueWidget {
             bool in = i + off < n, head = run && step == i + off;
             nvgBeginPath(args.vg);
             nvgRoundedRect(args.vg, 3.f, top + i * ch + 0.6f, W - 6.f, ch - 1.2f, 0.8f);
-            nvgFillColor(args.vg, head ? nvgRGBA(255, 255, 255, 235) : in ? nvgRGBA(255, 112, 15, 220) : nvgRGBA(40, 25, 8, 255));
+            nvgFillColor(args.vg, head ? nvgRGBA(255, 255, 255, 235) : in ? m1Acc(220) : m1Off());
             nvgFill(args.vg);
         }
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.5f, 0.5f, W - 1.f, H - 1.f, 2.f);
-        nvgStrokeWidth(args.vg, 0.8f);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, 80));
-        nvgStroke(args.vg);
     }
     // click a step cell to loop up to it
     void onButton(const ButtonEvent& e) override {
@@ -1230,7 +1212,7 @@ struct JClockDisplay : OpaqueWidget {
         // (MTX-1: the box is M1Screen's, shared with MIDI IN / OUT)
         std::shared_ptr<window::Font> font = APP->window->uiFont;
         if (font) {
-            NVGcolor amb = nvgRGBA(255, 190, 90, 255), dim = nvgRGBA(255, 190, 90, 130);
+            NVGcolor amb = m1Txt(), dim = m1Dim();   // POLISH LOOK: light grey values, mid-grey names
             float bigFont = std::max(11.f, H * 0.3f), smallFont = std::max(8.f, H * 0.2f);
             char bpm[24] = "--- BPM", info[32] = "NO CLOCK";
             bool run = module ? module->running : true;
@@ -1255,7 +1237,7 @@ struct JClockDisplay : OpaqueWidget {
             nvgFillColor(args.vg, dim);
             nvgText(args.vg, 5.f, H * 0.57f, info, NULL);
             nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
-            nvgFillColor(args.vg, run ? nvgRGBA(120, 230, 90, 255) : dim);
+            nvgFillColor(args.vg, run ? m1Acc() : dim);   // (was green)
             nvgText(args.vg, W - 5.f, H * 0.57f, run ? "RUN" : "STOP", NULL);
             // what the sliders are (Nick: "how do users know that?"): CV out of the jacks above them, the bank, the range
             int bk = module ? module->bank() : 0;
@@ -1264,7 +1246,7 @@ struct JClockDisplay : OpaqueWidget {
             nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
             nvgFontSize(args.vg, 6.5f);
             nvgTextLetterSpacing(args.vg, 0.3f);
-            nvgFillColor(args.vg, nvgRGBA(255, 190, 90, 170));
+            nvgFillColor(args.vg, dim);
             nvgText(args.vg, 5.f, H * 0.86f, st, NULL);
         }
     }
@@ -1281,44 +1263,62 @@ struct JKnobRing : TransparentWidget {
         float a0 = M_PI * 0.75f, a1 = M_PI * 2.25f;
         nvgBeginPath(args.vg);
         nvgArc(args.vg, cx, cy, rr, a0, a1, NVG_CW);
-        nvgStrokeColor(args.vg, nvgRGBA(255, 180, 90, 40));
+        nvgStrokeColor(args.vg, m1Grey(0xb4, 40));   // POLISH LOOK: grey track, orange value
         nvgStrokeWidth(args.vg, 2.f);
         nvgStroke(args.vg);
         if (v > 0.001f) {
             nvgBeginPath(args.vg);
             nvgArc(args.vg, cx, cy, rr, a0, a0 + (a1 - a0) * v, NVG_CW);
-            nvgStrokeColor(args.vg, nvgRGBA(255, 112, 15, 235));
+            nvgStrokeColor(args.vg, m1Acc(235));
             nvgStrokeWidth(args.vg, 2.f);
             nvgStroke(args.vg);
         }
     }
 };
 
-// MTX-1 (Nov 16 2026, Nick: "make the JAM free, which I want called MTX 1"): the panel SVG still carries the old
-// "SynTHBloK-K / JAM" title as shapes, so this paints the header over it (the SVG's #080808, above its orange rule) and
-// writes "SynTHBloK" in white over "MTX-1" in orange, as MTX-8's title does.
-struct Mtx1Title : TransparentWidget {
-    Mtx1Title() { box.size = mm2px(Vec(32.f, 6.75f)); }
-    void draw(const DrawArgs& args) override {
+// The header title, one line (Nick, Dec 16 2026 21:17; the same as PolishTheme.hpp's PTTitle on DUO / FORGE / MTX QUAD):
+// the name in white bold (SVG size 13.2 = NanoVG 15.37, spacing 2.6, baseline 15.6 px), then a small grey spaced
+// description on the same baseline (SVG 6.0 = NanoVG 6.98, spacing 1.3, #9a9a9a, baseline 15.2 px, 35 px after the name end
+// as NanoVG returns it). Replaces Mtx1Title ("SynTHBloK" over orange "MTX-1"); the old baked-in "SynTHBloK-K / JAM" shapes
+// are gone from the panel SVG, so no cover is painted. The light face keeps its header rules.
+struct M1Title : TransparentWidget {
+    void draw(const DrawArgs& args) override {   // HEADER TITLE (Dec 17 2026): the one shared rule (NztTitleFont.hpp)
+        nztHeaderTitle(args.vg, this, "MTX-1", "JAM SEQUENCER");
+    }
+};
+
+// The MIDI on / off key (oled::Cell: same clicks), filled: lit orange with dark ink (was green), unlit grey, no outline.
+struct M1Cell : oled::Cell {
+    void drawLayer(const DrawArgs& args, int layer) override {
+        app::ParamWidget::drawLayer(args, layer);
+        if (layer != 1) return;
+        bool on = lit();
+        float W = box.size.x, H = box.size.y;
         nvgBeginPath(args.vg);
-        nvgRect(args.vg, mm2px(8.f), mm2px(0.4f), mm2px(23.f), mm2px(6.3f));
-        nvgFillColor(args.vg, nvgRGB(0x08, 0x08, 0x08));
+        nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 1.2f);
+        nvgFillColor(args.vg, on ? m1Acc() : m1Off());
         nvgFill(args.vg);
+        if (module && jack >= 0 && module->inputs[jack].isConnected()) {
+            nvgBeginPath(args.vg);
+            nvgCircle(args.vg, W - 2.4f, 2.4f, 1.1f);
+            nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
+            nvgFill(args.vg);
+        }
         std::shared_ptr<window::Font> font = APP->window->uiFont;
         if (!font) return;
         nvgFontFaceId(args.vg, font->handle);
-        nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE);
-        nvgFontSize(args.vg, 11.f);
-        nvgFillColorRaw(args.vg, nztHdrTitle(nvgRGB(0xff, 0xff, 0xff)));   // LIGHT PANEL: the first mock-up's light header, title near-black
-        nvgText(args.vg, mm2px(11.5f), mm2px(3.5f), "SynTHBloK", NULL);   // polish: clear of the top-left screw
-        nvgFontSize(args.vg, 10.f);
-        nvgTextLetterSpacing(args.vg, 0.8f);
-        nvgFillColor(args.vg, nztHdrOrange(nvgRGB(0xff, 0x7a, 0x00)));
-        nvgText(args.vg, mm2px(11.5f), mm2px(6.4f), "MTX-1", NULL);
+        nvgFontSize(args.vg, fontSize);
+        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+        nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
+        nvgText(args.vg, W * 0.5f, H * 0.5f, label, NULL);
     }
 };
 
 struct SynTHBloKJamWidget : ModuleWidget {
+    // FIRE (Dec 17 2026, Nick: "apply to all MTX / 8x8 grid modules"): everything this module draws in code (pads,
+    // buttons, readouts, sliders, knob rings, header line) is fire; its panel art still follows the colour theme
+    void draw(const DrawArgs& args) override { NztFireMode fireMode; ModuleWidget::draw(args); }
+    void drawLayer(const DrawArgs& args, int layer) override { NztFireMode fireMode; ModuleWidget::drawLayer(args, layer); }
     Widget* firstRowKnob = NULL;   // (MTX-1: the LINK art goes under the knob row)
     void onButton(const ButtonEvent& e) override {   // clicking the module hands it the JAM
         SynTHBloKJam* m = getModule<SynTHBloKJam>();
@@ -1328,7 +1328,11 @@ struct SynTHBloKJamWidget : ModuleWidget {
     SynTHBloKJamWidget(SynTHBloKJam* module) {
         setModule(module);
         setPanel(APP->window->loadSvg(asset::plugin(pluginInstance, "res/SynTHBloKJam.svg")));
-        addChild(createWidget<Mtx1Title>(Vec(0.f, 0.f)));   // MTX-1 (Nov 16 2026): over the SVG's old JAM title
+        {   // POLISH LOOK: the one-line header title (was Mtx1Title over the SVG's old JAM title)
+            M1Title* t = createWidget<M1Title>(mm2px(Vec(11.5f, 0.f)));
+            t->box.size = mm2px(Vec(115.f, 7.f));
+            addChild(t);
+        }
         using namespace rack::componentlibrary;
         const float PW = 127.0f;
         (void)PW;
@@ -1405,7 +1409,7 @@ struct SynTHBloKJamWidget : ModuleWidget {
         cd->box.size = mm2px(Vec(RW, 12.f)); cd->module = module;
         addChild(cd);
         {   // MIDI ON / OFF, the green key the COMPOSER and the other JAM modules have (top right of the tempo part)
-            oled::Cell* mc = createParam<oled::Cell>(mm2px(Vec(RX + RW - 11.f, 31.4f)), module, SynTHBloKJam::MIDI_ON_PARAM);
+            M1Cell* mc = createParam<M1Cell>(mm2px(Vec(RX + RW - 11.f, 31.4f)), module, SynTHBloKJam::MIDI_ON_PARAM);   // POLISH LOOK
             mc->box.size = mm2px(Vec(9.f, 4.2f)); mc->module = module; mc->label = "MIDI"; mc->latch = true; mc->green = true;
             addParam(mc);
         }

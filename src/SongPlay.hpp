@@ -51,6 +51,16 @@ inline bool pressPlay() {
 }
 // the PLAY light: the COMPOSER's run state when there is one, else the module's own
 inline int light(int own) { return conducts() ? (slot().running.load() ? 127 : 0) : own; }
+// (Dec 17 2026, Nick: "the RUN button isn't connecting to PLAY") A member passes its songOwner (the COMPOSER on whose
+// row it sits, -1: none): PLAY goes to the COMPOSER only when that COMPOSER conducts THIS module. A module that is not
+// on the COMPOSER's rows (or no COMPOSER, or a COMPOSER that follows a CLOCK cable) starts / stops itself.
+inline bool conductsMember(int64_t owner) { return conducts() && owner >= 0 && owner == slot().composer.load(); }
+inline bool pressPlay(int64_t owner) {
+    if (!conductsMember(owner)) return false;
+    slot().presses.fetch_add(1);
+    return true;
+}
+inline int light(int own, int64_t owner) { return conductsMember(owner) ? (slot().running.load() ? 127 : 0) : own; }
 
 }  // namespace songplay
 

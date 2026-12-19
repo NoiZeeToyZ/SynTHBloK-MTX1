@@ -70,6 +70,14 @@ struct Member {
     std::atomic<float> songLevel{1.f};   // MATRIX-SONG's level strip for this module (0..1)
     std::atomic<float> songPk{0.f};      // the member's output peak (V), for the strip's meter
     float songGainSm = 1.f, songDt = 1.f / 48000.f, songPkHold = 0.f;
+    // CROSSFADE (Dec 11 2026, Nick: a cross-faded DEEP ROLL A/B): with songFadeSec > 0 (the Composer's CROSSFADE)
+    // a mute / unmute glides over that many seconds on an equal-power curve instead of 5 ms. 0 = as before.
+    std::atomic<float> songFadeSec{0.f};
+    float songFadeP = 1.f, songLvlSm = 1.f;
+    // a module with more than one member (MIX-12's halves) gives each its own id: module id + songIdOff
+    int64_t songIdOff = 0;
+    bool songNoHold = false;   // USER HOLD does not apply (a mixer's knobs are touched all the time)
+    int64_t songId() const { return self ? self->id + songIdOff : -1; }
 
     // CLOKWORX (Nov 11 2026): a CLOKWORX lane that owns this member replaces its clock (jack or BPM) with its
     // own ticks (x2, triplets, swing, polymeter...). A tick can carry a TRUE ROLL: the step that starts on it
@@ -99,6 +107,9 @@ struct Member {
 
     // the member's own pattern now (0-based; -1: none), read by MATRIX-SONG's display
     virtual int songPatternNow() { return -1; }
+    // JAM VIEW (Dec 12 2026, Nick): the member's own JAM pad light for pad idx (0-63 = row * 8 + column), as it would
+    // send it with the JAM; the Composer's JAM shows a member's steps on its pads with it. -1: the member has none.
+    virtual int songJamLed(int idx) { return -1; }
     // called from songPoll() in the member's process(): switch to pattern p (0-based) / do a loop action
     virtual void songSetPattern(int p) {}
     virtual void songDoLoop(int a) {}
@@ -109,7 +120,7 @@ struct Member {
         // USER HOLD (UserHold.hpp): a module the user touched since the last NEW TRACK keeps its pattern and plays
         // through the Composer's mutes (its level strip still applies)
         uint32_t hg = userhold::gen();
-        if (hg != holdGen) { holdGen = hg; holdOn = self && userhold::held(self->id); }
+        if (hg != holdGen) { holdGen = hg; holdOn = self && !songNoHold && userhold::held(self->id); }
         int p = reqPattern.exchange(-1);
 #ifdef NZT_DEMO
         if (p > 1) p = 1;   // NZT DEMO (Nov 30 2026): the COMPOSER can only call patterns 1-2
@@ -118,8 +129,19 @@ struct Member {
         int a = reqLoop.exchange(L_NONE);
         if (a != L_NONE && !holdOn) songDoLoop(a);
         songFollow(dt);
-        float tg = songMuted.load() && !holdOn ? 0.f : clamp(songLevel.load(), 0.f, 1.f);
-        songGainSm += (tg - songGainSm) * std::min(1.f, dt / 0.005f);
+        bool on = !(songMuted.load() && !holdOn);
+        float lvl = clamp(songLevel.load(), 0.f, 1.f);
+        float fs = songFadeSec.load(std::memory_order_relaxed);
+        if (fs > 0.f) {   // CROSSFADE: the level strip still glides in 5 ms, the mute over fs seconds (equal power)
+            songLvlSm += (lvl - songLvlSm) * std::min(1.f, dt / 0.005f);
+            songFadeP = on ? std::min(1.f, songFadeP + dt / fs) : std::max(0.f, songFadeP - dt / fs);
+            songGainSm = songLvlSm * std::sin(1.5707963f * songFadeP);
+        } else {
+            float tg = on ? lvl : 0.f;
+            songGainSm += (tg - songGainSm) * std::min(1.f, dt / 0.005f);
+            songLvlSm = lvl;
+            songFadeP = lvl > 1e-6f ? clamp(songGainSm / lvl, 0.f, 1.f) : (on ? 1.f : 0.f);   // a fade turned on later starts here
+        }
         songDt = dt;
         return songGainSm;
     }
@@ -196,7 +218,7 @@ struct Registry {
     std::vector<Member*> v;
 };
 // one registry for the whole Rack process, so the Composer (MTX Brains) finds members in every SynTHBloK plugin
-inline Registry& reg() { static Registry* r = sharedslot::get<Registry>("SYNTHBLOK_SONGLINK_2"); return *r; }
+inline Registry& reg() { static Registry* r = sharedslot::get<Registry>("SYNTHBLOK_SONGLINK_4"); return *r; }
 
 inline void join(Member* mb, Module* self, const char* name, int patterns, bool hasLoop) {
     mb->self = self; mb->songName = name; mb->songPatterns = patterns; mb->songHasLoop = hasLoop;
@@ -234,7 +256,7 @@ inline std::vector<Info> list() {
     std::vector<Info> out;
     for (Member* mb : r.v)
         if (mb->self && mb->self->id >= 0)
-            out.push_back({mb->self->id, mb->songName, mb->songPatterns, mb->songHasLoop, mb->songPatternNow(), mb->songOwner.load()});
+            out.push_back({mb->songId(), mb->songName, mb->songPatterns, mb->songHasLoop, mb->songPatternNow(), mb->songOwner.load()});
     std::sort(out.begin(), out.end(), [](const Info& a, const Info& b) { return a.id < b.id; });
     return out;
 }
@@ -242,7 +264,7 @@ inline std::vector<Info> list() {
 template <typename F> bool with(int64_t id, F f) {
     Registry& r = reg();
     std::lock_guard<Spin> lk(r.m);
-    for (Member* mb : r.v) if (mb->self && mb->self->id == id) { f(*mb); return true; }
+    for (Member* mb : r.v) if (mb->self && mb->songId() == id) { f(*mb); return true; }
     return false;
 }
 
