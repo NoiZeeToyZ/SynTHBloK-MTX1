@@ -1,19 +1,10 @@
 #pragma once
-// User controller profiles: a JSON file describes an 8x8 grid controller (which numbers its pads and buttons send,
-// what each button does, how its lights take colours) and becomes a gridctl::Def, exactly like the built-in
-// profiles in GridController.hpp. JAM PROBE's LEARN writes these files; users can also write or edit them by hand.
-// Format and examples: docs/CONTROLLER_PROFILES.md.
-//
-// A profile is data only: MIDI numbers, colours and names. It can never run anything. The small JSON reader below
-// (no library needed) caps the file size, nesting and list lengths, and every number is range-checked, so a broken
-// or hostile file is just refused with a message. Pure C++ (no Rack headers) so tools/gridctl_test/ can test and
-// fuzz it offline. GPL-3.0-or-later like the free singles.
+
 #include "GridController.hpp"
 #include <utility>
 
 namespace gridctl {
 
-// ---------------------------------------------------------------------------------------------- tiny JSON reader
 namespace json {
 struct Value {
     enum Type { NUL, BOOL, NUM, STR, ARR, OBJ } type = NUL;
@@ -74,7 +65,7 @@ struct Reader {
                 case 'u': {
                     unsigned u;
                     if (!hex4(&u)) return false;
-                    if (u >= 0xD800 && u < 0xDC00) {   // surrogate pair
+                    if (u >= 0xD800 && u < 0xDC00) {
                         unsigned lo;
                         if (e - p < 2 || p[0] != '\\' || p[1] != 'u') return fail("bad surrogate pair");
                         p += 2;
@@ -152,7 +143,7 @@ struct Reader {
         return number(&v->num);
     }
 };
-// the whole text must be one JSON value (a UTF-8 byte-order mark at the start is allowed)
+
 inline bool parse(const std::string& text, Value* out, std::string* err) {
     if (text.size() > kMaxText) { if (err) *err = "file too big (64 KB max)"; return false; }
     Reader r;
@@ -176,16 +167,15 @@ inline std::string quote(const std::string& s) {
     }
     return o + "\"";
 }
-}  // namespace json
+}
 
-// ---------------------------------------------------------------------------------------------- JSON -> Def
 static const int kProfileFormat = 1;
 static const int kMaxConnect = 8;
 
 namespace detail {
 inline bool err(std::string* e, const std::string& m) { if (e) *e = m; return false; }
 inline std::string lower(const std::string& s) { std::string o; for (char c : s) o += (char)std::tolower((unsigned char)c); return o; }
-// an integer in [lo, hi]
+
 inline bool intIn(const json::Value* v, int lo, int hi, int* out) {
     if (!v || v->type != json::Value::NUM) return false;
     double d = v->num;
@@ -193,7 +183,7 @@ inline bool intIn(const json::Value* v, int lo, int hi, int* out) {
     *out = (int)d;
     return true;
 }
-// "#RRGGBB" or "RRGGBB"
+
 inline bool rgb(const json::Value* v, uint32_t* out) {
     if (!v || v->type != json::Value::STR) return false;
     std::string s = v->str;
@@ -210,7 +200,7 @@ inline bool rgb(const json::Value* v, uint32_t* out) {
     *out = x;
     return true;
 }
-// "F0 00 20 29 02 18 22 00 F7" -> Msg: a SysEx (F0 ... F7, 16 bytes max) or one 2-3 byte channel message
+
 inline bool hexMsg(const std::string& s, Msg* m, std::string* why) {
     m->n = 0;
     size_t i = 0;
@@ -244,16 +234,15 @@ inline bool ctlType(const json::Value* v, uint8_t* out) {
     if (t == "cc") { *out = C_CC; return true; }
     return false;
 }
-}  // namespace detail
+}
 
-// Fill *d from a parsed profile. false + *e = what is wrong, in words a user can fix.
 inline bool defFromJson(const json::Value& root, Def* d, std::string* e) {
     using json::Value;
     using namespace detail;
     if (root.type != Value::OBJ) return err(e, "the file must be one { ... } object");
     int fmt = kProfileFormat;
     if (const Value* f = root.get("format")) if (!intIn(f, 1, 1, &fmt)) return err(e, "\"format\" must be 1");
-    // id, label, hints
+
     const Value* id = root.get("id");
     if (!id || id->type != Value::STR || id->str.empty() || id->str.size() > 48) return err(e, "\"id\" is missing (a short name, e.g. \"my-launchpad\")");
     std::string sid;
@@ -282,7 +271,7 @@ inline bool defFromJson(const json::Value& root, Def* d, std::string* e) {
         else if (m->type == Value::ARR && m->arr.size() <= 8) { for (const Value& x : m->arr) if (!add(x)) return err(e, "\"match\" pieces need 3-60 characters"); }
         else return err(e, "\"match\" must be text or a list of up to 8 texts");
     }
-    // the grid
+
     const Value* g = root.get("grid");
     if (!g || g->type != Value::OBJ) return err(e, "\"grid\" is missing");
     d->padType = C_NOTE;
@@ -302,7 +291,7 @@ inline bool defFromJson(const json::Value& root, Def* d, std::string* e) {
             if (row.type != Value::ARR || row.arr.size() != 8) return err(e, "every grid row needs 8 numbers, left to right");
             for (int c = 0; c < 8; c++) {
                 int n;
-                if (row.arr[c].type == Value::NUL) continue;   // null = no pad there
+                if (row.arr[c].type == Value::NUL) continue;
                 if (!intIn(&row.arr[c], 0, 127, &n)) return err(e, "grid numbers must be 0-127");
                 d->pad[r][c] = (int16_t)n;
             }
@@ -318,7 +307,7 @@ inline bool defFromJson(const json::Value& root, Def* d, std::string* e) {
         }
     }
     if (!d->index()) return err(e, "grid: two pads have the same number");
-    // lights
+
     d->ledChannel = 0; d->padLed = PL_PALETTE; d->btnLed = BL_PALETTE; d->colors.clear(); d->offVel = 0; d->btnOn = 1; d->btnOff = 0;
     if (const Value* l = root.get("lights")) {
         if (l->type != Value::OBJ) return err(e, "\"lights\" must be an object");
@@ -353,7 +342,7 @@ inline bool defFromJson(const json::Value& root, Def* d, std::string* e) {
         }
     }
     if ((d->padLed == PL_LIST || d->btnLed == BL_LIST) && d->colors.empty()) return err(e, "lights \"list\" needs a \"colors\" list");
-    // buttons
+
     d->binds.clear();
     if (const Value* bs = root.get("buttons")) {
         if (bs->type != Value::ARR || bs->arr.size() > 128) return err(e, "\"buttons\" must be a list (128 max)");
@@ -383,7 +372,7 @@ inline bool defFromJson(const json::Value& root, Def* d, std::string* e) {
             d->binds.push_back(bd);
         }
     }
-    // connect messages
+
     d->connect.clear();
     if (const Value* cs = root.get("connect")) {
         if (cs->type != Value::ARR || (int)cs->arr.size() > kMaxConnect) return err(e, "\"connect\" must be a list of up to 8 messages");
@@ -397,7 +386,7 @@ inline bool defFromJson(const json::Value& root, Def* d, std::string* e) {
     (void)fmt;
     return true;
 }
-// text -> Def (file name and text kept on it, so a reload can skip a file that did not change)
+
 inline bool defFromText(const std::string& text, Def* d, std::string* e, const std::string& file = "") {
     json::Value v;
     if (!json::parse(text, &v, e)) return false;
@@ -407,14 +396,13 @@ inline bool defFromText(const std::string& text, Def* d, std::string* e, const s
     return true;
 }
 
-// ---------------------------------------------------------------------------------------------- Def -> JSON
 inline std::string hexOf(const Msg& m) {
     std::string s;
     char b[4];
     for (int i = 0; i < m.n; i++) { snprintf(b, sizeof b, i ? " %02X" : "%02X", m.b[i]); s += b; }
     return s;
 }
-// A profile file for d (what LEARN saves). `bareId` = the id without "user:", `bareLabel` = without " (your file)".
+
 inline std::string profileText(const Def& d, const std::string& bareId, const std::string& bareLabel) {
     using json::quote;
     std::string o = "{\n  \"format\": 1,\n";
@@ -430,7 +418,7 @@ inline std::string profileText(const Def& d, const std::string& bareId, const st
     o += "],\n";
     o += "  \"grid\": {\n    \"type\": " + std::string(d.padType == C_CC ? "\"cc\"" : "\"note\"") + ",\n";
     o += "    \"channel\": " + std::to_string(d.padChannel + 1) + ",\n";
-    // a straight-line grid is written as topLeft / right / down, anything else as 8 rows
+
     int tl = d.pad[0][0], rs = d.pad[0][1] - tl, dn = d.pad[1][0] - tl;
     bool linear = tl >= 0;
     for (int r = 0; r < 8 && linear; r++) for (int c = 0; c < 8; c++) if (d.pad[r][c] != tl + c * rs + r * dn) { linear = false; break; }
@@ -470,4 +458,4 @@ inline std::string profileText(const Def& d, const std::string& bareId, const st
     return o;
 }
 
-}  // namespace gridctl
+}

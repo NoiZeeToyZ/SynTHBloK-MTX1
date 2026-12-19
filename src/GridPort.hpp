@@ -1,15 +1,5 @@
 #pragma once
-// Rack side of GridController.hpp: one gridctl::Port per JAM module, between its MIDI ports and its JAM code.
-//   while (ctl.pop(midiIn, midiOut, &msg, args.frame, padNote(0, 0), jam.active)) { ...the JAM code as before... }
-//   ctl.send(midiOut, m, padNote(0, 0));        // instead of midiOut.sendMessage(m) for the lights
-//   ctl.toJson(root) / ctl.fromJson(root);      // "controller": the menu choice (missing = Maschine JAM)
-//   ctl.appendMenu(menu);                       // Controller: Auto / Maschine JAM / APC mini mk2 (beta) / Launchpad ...
-// With the Maschine JAM in use, pop() is midiIn.tryPop() and send() is midiOut.sendMessage(): the same calls and
-// bytes as before the profiles existed.
-//
-// User profiles: every *.json file in <Rack user folder>/NoiZeeToyZ/controllers/ (GridProfiles.hpp,
-// docs/CONTROLLER_PROFILES.md) is read when the first JAM module is made, and again from "Reload controller files".
-// Both NoiZee ToyZ plugins (free SynTHBloK and paid NoiZeeToyZ) read the same folder. GPL-3.0-or-later.
+
 #include <rack.hpp>
 #include <algorithm>
 #include <fstream>
@@ -21,10 +11,8 @@ namespace gridctl {
 
 inline std::string userFolder() { return rack::asset::user("NoiZeeToyZ/controllers"); }
 
-// what the last load said, file by file (UI thread only)
 inline std::vector<std::string>& loadReport() { static std::vector<std::string> r; return r; }
 
-// Read every profile file (UI thread). Unchanged files keep their slot; changed ones take a new slot.
 inline void loadUserProfiles() {
     std::vector<std::string>& rep = loadReport();
     rep.clear();
@@ -57,20 +45,18 @@ inline void ensureUserProfilesLoaded() {
 }
 
 struct Port {
-    int sel = AUTO;      // menu choice: AUTO or a kind (new modules: AUTO; patches saved before this: JAM)
-    std::string selId;   // a user profile's id: picked again by id after a reload (or when its file turns up)
-    int kind = JAM;      // the profile in use
+    int sel = AUTO;
+    std::string selId;
+    int kind = JAM;
     Translator tr;
     bool connected = false, wasActive = false;
     int lastSel = -99, lastIn = -99, lastOut = -99, lastInDrv = -99, lastOutDrv = -99, lastGen = -1;
 
     Port() { ensureUserProfilesLoaded(); }
 
-    // pick the profile again when the choice, a MIDI device or the profile list changes (cheap: compares ids)
-    // (in = NULL: from send(), which only has the output port; the input keeps what pop() saw last)
     void resolve(rack::midi::Port* in, rack::midi::Port& out) {
         int gen = registryGen().load();
-        if (gen != lastGen && !selId.empty()) {   // a user profile's newest copy (or the file finally loaded)
+        if (gen != lastGen && !selId.empty()) {
             int k = kindFromId(selId.c_str());
             sel = k >= 0 ? k : AUTO;
         }
@@ -80,7 +66,7 @@ struct Port {
         int k = s;
         if (k == AUTO) {
             k = -1;
-            if (o >= 0) k = kindFromDeviceName(out.getDeviceName(o));   // the lights' port decides
+            if (o >= 0) k = kindFromDeviceName(out.getDeviceName(o));
             if (k < 0 && in && i >= 0) k = kindFromDeviceName(in->getDeviceName(i));
             if (k < 0) k = JAM;
         }
@@ -88,13 +74,13 @@ struct Port {
         kind = k;
         tr.kind = k;
         tr.reset();
-        connected = false;   // a new device (or profile) gets its connect messages again
+        connected = false;
     }
 
     void sendDevice(rack::midi::Output& out, const MsgList& l) {
         if (!l.n) return;
         int ch = out.channel;
-        out.channel = -1;   // the APC's LED brightness is the MIDI channel: don't let the port overwrite it
+        out.channel = -1;
         for (int i = 0; i < l.n; i++) {
             rack::midi::Message m;
             m.bytes.assign(l.m[i].b, l.m[i].b + l.m[i].n);
@@ -103,8 +89,6 @@ struct Port {
         out.channel = ch;
     }
 
-    // Next JAM-space message for the module, or false. `active` = this module owns the controller (JamOwner):
-    // only the owner repaints the SHIFT layer; gaining ownership sends the connect messages again.
     bool pop(rack::midi::InputQueue& in, rack::midi::Output& out, rack::midi::Message* msg, int64_t frame, int padBase, bool active) {
         resolve(&in, out);
         if (kind == JAM) return in.tryPop(msg, frame);
@@ -125,10 +109,9 @@ struct Port {
         return false;
     }
 
-    // a module's light (JAM-space) -> the controller
     void send(rack::midi::Output& out, const rack::midi::Message& m, int padBase) {
         resolve(NULL, out);
-        if (kind == JAM) { out.sendMessage(m); return; }   // unchanged JAM path
+        if (kind == JAM) { out.sendMessage(m); return; }
         MsgList l;
         if (!connected) { connectMsgs(kind, &l); connected = true; }
         tr.ledToDevice(m.bytes.data(), (int)m.bytes.size(), padBase, &l);
@@ -146,9 +129,9 @@ struct Port {
     void fromJson(json_t* root) {
         json_t* j = json_object_get(root, "controller");
         const char* s = j ? json_string_value(j) : nullptr;
-        if (!s) { sel = JAM; selId.clear(); return; }   // saved before controller profiles = the JAM
+        if (!s) { sel = JAM; selId.clear(); return; }
         int k = kindFromId(s);
-        if (k == -2) { sel = AUTO; selId = s; return; }  // a user profile whose file is not loaded (yet)
+        if (k == -2) { sel = AUTO; selId = s; return; }
         choose(k);
     }
 
@@ -188,4 +171,4 @@ struct Port {
     }
 };
 
-}  // namespace gridctl
+}

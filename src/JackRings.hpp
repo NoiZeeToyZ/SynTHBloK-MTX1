@@ -1,9 +1,5 @@
 #pragma once
-// JACK RINGS (Nov 26 2026, Nick): every jack gets ONE ring, same size on every module (r 3.1 mm, line 0.35 mm, the old
-// STEREO PHASER CV ring), coloured by what it carries: audio IN gold #f2b632, audio OUT orange #ff7a00, everything else
-// grey #8a8a8a. Drawn by the jack widget (BlackJack / SmallJack in plugin.hpp); panels no longer draw jack rings.
-// The table lists only AUDIO ports (enum index = configInput / configOutput order); anything not listed is grey.
-// Sidechain inputs count as audio, FM inputs do not (Nick, Nov 26). Keyed by model slug (same in the paid plugin and singles).
+
 #include <rack.hpp>
 #include <string>
 #include <vector>
@@ -57,4 +53,4 @@ inline NVGcolor colour(Kind k) {
     return nvgRGB(0x8a, 0x8a, 0x8a);
 }
 constexpr float RING_R_MM = 3.1f, RING_W_MM = 0.35f;
-}  // namespace jackrings
+}
