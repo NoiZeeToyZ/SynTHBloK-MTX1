@@ -62,6 +62,14 @@ struct NztOutPlate : widget::TransparentWidget {
         nvgStroke(a.vg);
     }
 };
+struct NztDarkCard : NztOutPlate {
+    void draw(const DrawArgs& a) override {}
+};
+inline void addDarkCard(app::ModuleWidget* mw, float x, float y, float w, float h) {
+    NztDarkCard* p = createWidget<NztDarkCard>(mm2px(Vec(x, y)));
+    p->box.size = mm2px(Vec(w, h));
+    mw->addChild(p);
+}
 inline NztOutPlate* addOutPlate(app::ModuleWidget* mw, float x0, float y0, float x1, float y1, int lift = 13) {
     NztOutPlate* p = createWidget<NztOutPlate>(mm2px(Vec(x0, y0)));
     p->lift = lift;
@@ -120,7 +128,8 @@ inline NVGcolor nztLightColor(NVGcolor c) {
     }
     struct P { int d, l; };
     static const P kick[] = {{0x111111, 0xdedad3}, {0x080808, 0xcdc8bf}, {0x1d1d1d, 0xf2efea}, {0x151515, 0xe7e3dc}, {0x2c2c2c, 0xbdb7ae},
-                             {0x555555, 0xa39d94}, {0xffffff, 0x1c1c1c}, {0xececec, 0x141414}, {0x2a2a2a, 0xcfcac2}};
+                             {0x555555, 0xa39d94}, {0xffffff, 0x1c1c1c}, {0xececec, 0x141414}, {0x2a2a2a, 0xcfcac2},
+                             {0x141414, 0xe0ddd8}, {0x161616, 0xe0ddd8}, {0x0e0e0e, 0xe0ddd8}};
     int key = ((int) std::round(c.r * 255.f) << 16) | ((int) std::round(c.g * 255.f) << 8) | (int) std::round(c.b * 255.f);
     for (const P& p : kick) if (p.d == key) { NVGcolor o = nvgRGB((p.l >> 16) & 255, (p.l >> 8) & 255, p.l & 255); o.a = c.a; return o; }
     float nl = l < 0.5f ? 0.95f - 0.86f * l : std::max(0.09f, 0.95f - 0.88f * l);
@@ -446,7 +455,7 @@ inline void nztBloxWalk(widget::Widget* w, int ti) {
     if (widget::FramebufferWidget* fb = dynamic_cast<widget::FramebufferWidget*>(w)) fb->setDirty();
     for (widget::Widget* c : w->children) nztBloxWalk(c, ti);
 }
-inline NVGcolor nztFace(NVGcolor oldDark, NVGcolor newDark) { return nztLightNow() ? nztLightColor(oldDark) : nztFaceTint(newDark); }
+inline NVGcolor nztFace(NVGcolor oldDark, NVGcolor newDark) { return nztLightNow() ? nvgRGB(0xbb, 0xb8, 0xb2) : nztFaceTint(newDark); }
 
 inline bool& nztScopeLight() { static bool b = false; return b; }
 struct NztLightScope {
@@ -537,7 +546,7 @@ struct LightSwap : widget::Widget {
             std::vector<widget::Widget*> caps;
             for (widget::Widget* c : ch) {
                 if (c == this || !nztPlateCaption(c)) continue;
-                if (c->box.size.x > p->box.size.x * 2.5f || c->box.size.y > p->box.size.y) continue;
+                if (c->box.size.x > p->box.size.x * 3.6f || c->box.size.y > p->box.size.y) continue;
                 if (p->box.contains(c->box.getCenter())) caps.push_back(c);
             }
             if (caps.empty()) continue;
@@ -545,8 +554,8 @@ struct LightSwap : widget::Widget {
             NztDarkOn* on = new NztDarkOn; on->parent = mw;
             NztDarkOff* off = new NztDarkOff; off->parent = mw;
             ch.insert(after, on);
-            for (widget::Widget* c : caps) ch.splice(after, ch, nztFind(ch, c));
-            ch.insert(after, off);
+            auto offAt = ch.insert(after, off);
+            for (widget::Widget* c : caps) ch.splice(offAt, ch, nztFind(ch, c));
             moved = true;
         }
         if (!moved) darkOrder.clear();

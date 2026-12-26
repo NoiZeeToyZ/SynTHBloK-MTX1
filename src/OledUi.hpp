@@ -108,6 +108,7 @@ inline void midiMenu(midi::Port* port, const char* title) {
 
 struct Box : TransparentWidget {
     void drawLayer(const DrawArgs& args, int layer) override {
+        NztKeepDark keepDark;
         if (layer == 1) oled::box(args, box.size.x, box.size.y);
         Widget::drawLayer(args, layer);
     }

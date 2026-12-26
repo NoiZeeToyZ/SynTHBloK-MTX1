@@ -6,37 +6,18 @@
 #include "JamOwner.hpp"
 #include "TempoLink.hpp"
 #include "OledUi.hpp"
+#include "KnobTicks.hpp"
+#include "Matrix8_ui.hpp"
+#include "JackLed.hpp"
 #include "BoldFont.hpp"
 #include "GridPort.hpp"
 #include "SongPlay.hpp"
 #include "SongLink.hpp"
+#include "NztSoftKey.hpp"
+#define NZT_SOFT_KEYS
 #include <thread>
 #include <chrono>
 namespace {
-
-static const int kJamBright[8] = {23, 19, 15, 11, 7, 7, 6, 7};
-static const int kJamDim[8] = {21, 17, 13, 9, 5, 4, 4, 4};
-static const int kJamWhite = 71;
-
-enum JamButtonCC {
-    CC_SONG = 16, CC_CLEAR = 19, CC_DUPLICATE = 20,
-    CC_UP = 21, CC_LEFT = 22, CC_RIGHT = 23, CC_DOWN = 24,
-    CC_PLAY = 112, CC_REC = 113, CC_PREV = 114, CC_NEXT = 115,
-    CC_TEMPO = 116, CC_GRID = 117, CC_SOLO = 118, CC_MUTE = 119
-};
-static const int kBtnCC[] = {CC_SONG, CC_CLEAR, CC_DUPLICATE, CC_UP, CC_LEFT, CC_RIGHT, CC_DOWN,
-                             CC_PLAY, CC_REC, CC_PREV, CC_NEXT, CC_TEMPO, CC_GRID, CC_SOLO, CC_MUTE};
-static const int kNumBtn = sizeof(kBtnCC) / sizeof(kBtnCC[0]);
-
-static const int kBtnNote[][2] = {{91, CC_PREV}, {92, CC_NEXT}, {93, CC_TEMPO}, {94, CC_PLAY}, {95, CC_REC}};
-static int btnNoteFor(int cc) {
-    for (auto& n : kBtnNote) if (n[1] == cc) return n[0];
-    return -1;
-}
-
-static const int kKnobFirstCC = 42, kKnobLastCC = 45, kKnobPushCC = 46;
-static const int kKnobLed = 88 + kNumBtn;
-static const int kNumLed = kKnobLed + 1;
 
 struct SynTHBloKJam : Module, songlink::Member {
     enum ParamIds { LEN_PARAM, PAT_PARAM, PAGE_PARAM, OFFC_PARAM, ONC_PARAM, HEADC_PARAM, HITC_PARAM, CLEAR_PARAM, LEARN_PARAM,
@@ -515,901 +496,97 @@ struct SynTHBloKJam : Module, songlink::Member {
     }
 };
 
-static const NVGcolor kPatColor[8] = {
-    nvgRGB(0xff, 0xd7, 0x14), nvgRGB(0xff, 0xb0, 0x00), nvgRGB(0xff, 0x8c, 0x00), nvgRGB(0xff, 0x6a, 0x00),
-    nvgRGB(0xf0, 0x40, 0x00), nvgRGB(0xcc, 0x1a, 0x00), nvgRGB(0x99, 0x00, 0x00), nvgRGB(0x5c, 0x00, 0x00)};
+#include "PolishTheme.hpp"
 
-static const NVGcolor kPatOnColor[8] = {
-    nvgRGB(0xff, 0xd7, 0x14), nvgRGB(0xff, 0xb0, 0x00), nvgRGB(0xff, 0x8c, 0x00), nvgRGB(0xff, 0x6a, 0x00),
-    nvgRGB(0xf0, 0x40, 0x00), nvgRGB(0xcc, 0x1a, 0x00), nvgRGB(0xb3, 0x17, 0x00), nvgRGB(0xc2, 0x1a, 0x00)};
-static const NVGcolor kIdle = nvgRGB(0x1c, 0x1c, 0x1c);
-
-static const NVGcolor kPatInk[8] = {
-    nvgRGB(0xff, 0xd7, 0x14), nvgRGB(0xff, 0xb0, 0x00), nvgRGB(0xff, 0x8c, 0x00), nvgRGB(0xff, 0x6a, 0x00),
-    nvgRGB(0xff, 0x5a, 0x1e), nvgRGB(0xff, 0x38, 0x14), nvgRGB(0xff, 0x2d, 0x24), nvgRGB(0xff, 0x26, 0x4e)};
-static inline NVGcolor patInk(int i, bool sel) { return !sel ? kPatInk[i] : i >= 5 ? nvgRGB(0xff, 0xf4, 0xe8) : nvgRGB(0x10, 0x10, 0x10); }
-
-#undef nvgFillColor
-#undef nvgStrokeColor
-static inline NVGcolor m1Grey(int v, int a = 255) { return nvgRGBA(v, v, v, a); }
-static inline NVGcolor m1Acc(int a = 255) { return oled::shift(nvgRGBA(0xff, 0x7a, 0x00, a)); }
-static inline NVGcolor m1Txt(int a = 255) { return m1Grey(0xd6, a); }
-static inline NVGcolor m1Dim() { return m1Grey(0x9a); }
-static inline NVGcolor m1Off() { return nvgRGB(0x2c, 0x2c, 0x2e); }
-static inline NVGcolor m1Idle() { return nvgRGB(0x2a, 0x2a, 0x2d); }
-static inline NVGcolor m1Ink() { return nvgRGBA(20, 10, 2, 255); }
-static inline NVGcolor m1Screen() { return nvgRGB(0x0f, 0x0f, 0x10); }
-static inline void m1ScreenBox(const widget::Widget::DrawArgs& args, float W, float H, float r) {
-    nvgBeginPath(args.vg);
-    nvgRoundedRect(args.vg, 0.f, 0.f, W, H, r);
-    nvgFillColor(args.vg, m1Screen());
-    nvgFill(args.vg);
+typedef SynTHBloKJam LM;
+enum { L_PAT = LM::MM_PAT_PARAM, L_BANK = LM::MM_BANK_PARAM, L_STRIP = LM::MM_STRIP_PARAM, L_PAD = LM::MM_PAD_PARAM };
+static bool mlAccent(LM* m, int c, bool flip) {
+    if (!m) return c % 4 == 0;
+    bool& a = m->acc[m->curPat()][c];
+    if (!flip) return a;
+    a = !a;
+    return true;
 }
-
-static void drawColorButton(const widget::Widget::DrawArgs& args, Vec size, int i, bool sel, char ch, float fontSize) {
-    (void) i;
-    nvgBeginPath(args.vg);
-    nvgRoundedRect(args.vg, 0.f, 0.f, size.x, size.y, 1.4f);
-    nvgFillColor(args.vg, sel ? m1Acc() : m1Idle());
-    nvgFill(args.vg);
-    std::shared_ptr<window::Font> font = APP->window->uiFont;
-    if (!ch || !font) return;
-    char label[2] = {ch, 0};
-    nvgFontFaceId(args.vg, font->handle);
-    nvgFontSize(args.vg, fontSize);
-    nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-    nvgFillColor(args.vg, sel ? nvgRGB(0x10, 0x10, 0x10) : nvgRGB(0xbb, 0xbb, 0xbb));
-    nvgText(args.vg, size.x * 0.5f, size.y * 0.5f, label, NULL);
+static void mlLines(LM* m, std::string& r2, std::string& l3, std::string& r3) {
+    static const char* const way[4] = {"FWD", "REV", "PING", "RAND"};
+    const bool ext = m && m->inputs[LM::CLOCK_INPUT].isConnected();
+    r2 = string::f("%s %s", m && m->inputs[LM::DIR_INPUT].isConnected() ? "CV" : "DIR", way[m ? clamp((int) m->dirNow, 0, 3) : 0]);
+    l3 = string::f("BANK %c  %s", 'A' + (m ? m->bank() : 0), m && m->params[LM::RANGE_PARAM].getValue() > 0.5f ? "\xC2\xB1" "5 V" : "0-10 V");
+    r3 = !ext ? "INT CLOCK" : m->clockPeriod > 0.f && m->sinceClock < 2.f ? "EXT CLOCK" : "NO CLOCK";
 }
+static bool mlStep(LM* m, int row, float x, int d) {
+    if (row != 2 || x < 0.68f) return false;
+    if (!m->inputs[LM::DIR_INPUT].isConnected()) m->params[LM::DIR_PARAM].setValue((float) (((int) std::round(m->params[LM::DIR_PARAM].getValue()) + d + 4) % 4));
+    return true;
+}
+#include "MtxLook.hpp"
 
-struct JSPad : app::ParamWidget {
-    SynTHBloKJam* mod = NULL;
-    int r = 0, c = 0;
-    JSPad() { box.size = mm2px(Vec(6.6f, 6.6f)); }
-    void draw(const DrawArgs& args) override {
-        NztAccentOff fireOff; const int fireP = mod ? clamp(mod->curPat(), 0, 7) : 0;
-        bool on = mod ? mod->pat[mod->curPat()][r][c] : ((r == 0 && (c % 4) == 0) || (r == 1 && c == 4) || (r == 3 && (c % 2) == 1));
-        bool playing = mod && mod->step >= 0 && mod->step == c;
-
-        int p = mod ? mod->curPat() : 0;
-
-        bool accented = mod ? mod->acc[p][c] : (c % 4 == 0);
-        NVGcolor idle = accented ? nvgRGB(0x3a, 0x3a, 0x3e) : m1Idle(), col = nztBankCol(fireP), onCol = col;
-        idle = nvgLerpRGBA(idle, nztBankCol(fireP), 0.16f); onCol = nvgLerpRGBA(onCol, nvgRGB(0xff, 0xff, 0xff), 0.15f);
-        if (mod && !mod->trackOn(r)) {
-            col = nvgLerpRGBA(idle, col, 0.35f);
-            onCol = nvgLerpRGBA(idle, onCol, 0.35f);
-        }
-        if (on) nztPadGlow(args.vg, box.size, onCol);
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.6f);
-        NVGcolor fill = on ? onCol : idle;
-        if (playing) fill = on ? nvgLerpRGBA(onCol, nvgRGB(0xff, 0xff, 0xff), 0.55f) : nvgLerpRGBA(idle, col, 0.45f);
-        nvgFillColor(args.vg, fill);
-        nvgFill(args.vg);
-        if (on && accented) {
-            float m = box.size.x * 0.3f;
-            nvgBeginPath(args.vg);
-            nvgRoundedRect(args.vg, m, m, box.size.x - 2.f * m, box.size.y - 2.f * m, 0.8f);
-            nvgFillColor(args.vg, nvgLerpRGBA(onCol, nvgRGB(0xff, 0xf4, 0xd0), 0.75f));
-            nvgFill(args.vg);
-        }
-        ParamWidget::draw(args);
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            if (mod) {
-                if ((e.mods & RACK_MOD_MASK) == RACK_MOD_CTRL) { bool& a = mod->acc[mod->curPat()][c]; a = !a; }
-                else mmPress();
-            }
-            e.consume(this);
-        }
-    }
-    void mmPress() { if (mod && getParamQuantity()) { APP->scene->rack->setTouchedParam(this); getParamQuantity()->setValue(1.f); } }
-    void onDragEnd(const DragEndEvent& e) override { if (getParamQuantity()) getParamQuantity()->setValue(0.f); }
-    void onDoubleClick(const DoubleClickEvent& e) override {}
-};
-
-struct JSTinyBtn : app::ParamWidget {
-    bool latch = false;
-    JSTinyBtn() { box.size = mm2px(Vec(4.4f, 4.4f)); }
-    void draw(const DrawArgs& args) override {
-        ParamQuantity* pq = getParamQuantity();
-        bool on = pq && pq->getValue() > 0.5f;
-        float cx = box.size.x * 0.5f, cy = box.size.y * 0.5f;
-        nvgBeginPath(args.vg);
-        nvgCircle(args.vg, cx, cy, mm2px(1.9f));
-        nvgFillColor(args.vg, nvgRGB(0x1a, 0x1a, 0x1a));
-        nvgFill(args.vg);
-        nvgStrokeColor(args.vg, nvgRGBA(0xff, 0x7b, 0x00, 0xe0));
-        nvgStrokeWidth(args.vg, 1.f);
-        nvgStroke(args.vg);
-        if (on) {
-            nvgBeginPath(args.vg);
-            nvgCircle(args.vg, cx, cy, mm2px(1.15f));
-            nvgFillColor(args.vg, nvgRGB(0xff, 0x7a, 0x00));
-            nvgFill(args.vg);
-        }
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            if (module && getParamQuantity() && e.button == GLFW_MOUSE_BUTTON_LEFT) APP->scene->rack->setTouchedParam(this);
-            if (ParamQuantity* pq = getParamQuantity()) pq->setValue(latch ? (pq->getValue() > 0.5f ? 0.f : 1.f) : 1.f);
-            e.consume(this);
-            return;
-        }
-        ParamWidget::onButton(e);
-    }
-    void onDragStart(const DragStartEvent& e) override {}
-    void onDragEnd(const DragEndEvent& e) override {
-        if (!latch && e.button == GLFW_MOUSE_BUTTON_LEFT)
-            if (ParamQuantity* pq = getParamQuantity()) pq->setValue(0.f);
-    }
-};
-
-struct JMidiDisplay : TransparentWidget {
-    midi::Port* in = NULL;
-    midi::Port* out = NULL;
-    bool bare = false;
+struct M1Link : OpaqueWidget {
+    LM* module = NULL;
+    static constexpr float TOP = 0.24f;
     void drawLayer(const DrawArgs& args, int layer) override {
         if (layer != 1) return;
-        float W = box.size.x, H = box.size.y;
-        if (!bare) {
-            nvgBeginPath(args.vg);
-            nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 2.f);
-            nvgFillColor(args.vg, m1Screen());
-            nvgFill(args.vg);
-        }
+        NztAccentOff none;
+        const float W = box.size.x, H = box.size.y, rh = H * (1.f - TOP) / 4.f;
         nvgBeginPath(args.vg);
-        nvgMoveTo(args.vg, 5.f, H * 0.5f);
-        nvgLineTo(args.vg, W - 5.f, H * 0.5f);
-        nvgStrokeWidth(args.vg, 0.6f);
-        nvgStrokeColor(args.vg, m1Grey(0xb4, 40));
-        nvgStroke(args.vg);
+        nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 2.f);
+        nvgFillColorRaw(args.vg, nvgRGB(0x08, 0x08, 0x08));
+        nvgFill(args.vg);
         std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (font) {
-            nvgScissor(args.vg, 0, 0, W, H);
-            nvgFontFaceId(args.vg, font->handle);
-            drawPort(args, in, "MIDI IN", 0.f, W, H * 0.5f);
-            drawPort(args, out, "MIDI OUT", H * 0.5f, W, H * 0.5f);
-            nvgResetScissor(args.vg);
-        }
-
-    }
-    void drawPort(const DrawArgs& args, midi::Port* port, const char* title, float y, float W, float h) {
-        std::string drv = "", dev = "(no device)";
-        if (port) {
-            if (midi::Driver* d = port->getDriver()) drv = d->getName();
-            if (port->getDeviceId() >= 0) dev = port->getDeviceName(port->getDeviceId());
-        } else dev = "Maschine Jam - 1";
-        NVGcolor dim = m1Dim();
-        nvgFontSize(args.vg, 6.5f);
+        if (!font) return;
+        nvgFontFaceId(args.vg, font->handle);
+        nvgFillColor(args.vg, nvgRGB(0xe6, 0xe6, 0xe6));
+        nvgFontSize(args.vg, 5.8f);
+        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+        nvgText(args.vg, W * 0.5f, H * TOP * 0.58f, "LINK", NULL);
+        static const char* const name[4] = {"TEMPO", "SWING", "LENGTH", "CHANCE"};
+        const int mask = module ? module->linkMask : 5;
         nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, dim);
-        nvgText(args.vg, 5.f, y + h * 0.3f, title, NULL);
-        nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
-        nvgText(args.vg, W - 5.f, y + h * 0.3f, drv.c_str(), NULL);
-        nvgFontSize(args.vg, 8.5f);
-        nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, m1Txt());
-        nvgText(args.vg, 5.f, y + h * 0.68f, dev.c_str(), NULL);
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            midi::Port* port = e.pos.y < box.size.y * 0.5f ? in : out;
-            if (port) {
-                ui::Menu* menu = createMenu();
-                menu->addChild(createMenuLabel(port == in ? "MIDI IN port" : "MIDI OUT port"));
-                appendMidiMenu(menu, port);
-            }
-            e.consume(this);
-        }
-    }
-};
-
-struct JPatBtn : app::ParamWidget {
-    SynTHBloKJam* mod = NULL;
-    int p = 0;
-    JPatBtn() { box.size = mm2px(Vec(6.6f, 6.6f)); }
-    void draw(const DrawArgs& args) override {
-        bool sel = mod ? mod->curPat() == p : p == 0;
-        { char jl[2] = {(char)('1' + p), 0}; nztBankButton(args, box.size, p, sel, jl, 11.f); }
-        ParamWidget::draw(args);
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            mmPress();
-            e.consume(this);
-        }
-    }
-    void mmPress() { if (mod && getParamQuantity()) { APP->scene->rack->setTouchedParam(this); getParamQuantity()->setValue(1.f); } }
-    void onDragEnd(const DragEndEvent& e) override { if (getParamQuantity()) getParamQuantity()->setValue(0.f); }
-    void onDoubleClick(const DoubleClickEvent& e) override {}
-};
-
-struct JStrip : app::ParamWidget {
-    SynTHBloKJam* mod = NULL;
-    int idx = 0;
-
-    ui::Tooltip* tip = NULL;
-    std::string tipText() {
-        bool bip = mod && mod->params[SynTHBloKJam::RANGE_PARAM].getValue() > 0.5f;
-        float v = get() * 10.f - (bip ? 5.f : 0.f);
-        return string::f("Strip %d, bank %c: %.2f V at the jack above it (%s). Banks A-H = 8 sets of values; the +/-5V key = the range",
-                         idx + 1, 'A' + (mod ? mod->bank() : 0), v, bip ? "-5..+5 V" : "0..10 V");
-    }
-    void onEnter(const EnterEvent& e) override {
-        if (!tip && settings::tooltips) { tip = new ui::Tooltip; tip->text = tipText(); APP->scene->addChild(tip); }
-        OpaqueWidget::onEnter(e);
-    }
-    void onLeave(const LeaveEvent& e) override {
-        if (tip) { APP->scene->removeChild(tip); delete tip; tip = NULL; }
-        OpaqueWidget::onLeave(e);
-    }
-    ~JStrip() { if (tip) { APP->scene->removeChild(tip); delete tip; } }
-    void step() override { if (tip) tip->text = tipText(); OpaqueWidget::step(); }
-    JStrip() { box.size = mm2px(Vec(4.8f, 48.f)); }
-    float get() { return mod && getParamQuantity() ? getParamQuantity()->getValue() : 0.25f + 0.08f * idx; }
-    void set(float v) { if (mod && getParamQuantity()) getParamQuantity()->setValue(clamp(v, 0.f, 1.f)); }
-    void draw(const DrawArgs& args) override {
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.6f);
-        nvgFillColorRaw(args.vg, nvgRGB(0x14, 0x14, 0x14));
-        nvgFill(args.vg);
-        float v = get(), h = (box.size.y - 3.f) * v;
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 1.5f, box.size.y - 1.5f - h, box.size.x - 3.f, h, 1.f);
-        nvgFillColor(args.vg, m1Acc());
-        nvgFill(args.vg);
-        ParamWidget::draw(args);
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            if (mod && getParamQuantity()) APP->scene->rack->setTouchedParam(this);
-            set(1.f - clamp((e.pos.y - 1.5f) / (box.size.y - 3.f), 0.f, 1.f));
-            e.consume(this);
-        }
-    }
-    void onDragMove(const DragMoveEvent& e) override {
-        float z = APP->scene->rackScroll->getZoom();
-        set(get() - e.mouseDelta.y / z / (box.size.y - 3.f));
-    }
-    void onDoubleClick(const DoubleClickEvent& e) override {}
-};
-
-struct JBankSq : app::ParamWidget {
-    SynTHBloKJam* mod = NULL;
-    int b = 0;
-    JBankSq() { box.size = mm2px(Vec(4.8f, 6.6f)); }
-    void draw(const DrawArgs& args) override {
-        bool sel = mod ? mod->bank() == b : b == 0;
-        { char jl[2] = {(char)('A' + b), 0}; nztBankButton(args, box.size, b, sel, jl, 9.f); }
-        ParamWidget::draw(args);
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            mmPress();
-            e.consume(this);
-        }
-    }
-    void mmPress() { if (mod && getParamQuantity()) { APP->scene->rack->setTouchedParam(this); getParamQuantity()->setValue(1.f); } }
-    void onDragEnd(const DragEndEvent& e) override { if (getParamQuantity()) getParamQuantity()->setValue(0.f); }
-    void onDoubleClick(const DoubleClickEvent& e) override {}
-};
-
-struct JLabel : TransparentWidget {
-    std::string text;
-    void draw(const DrawArgs& args) override {
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (!font) return;
-        nvgFontFaceId(args.vg, font->handle);
-        nvgFontSize(args.vg, 7.f);
-        nvgTextLetterSpacing(args.vg, 0.6f);
-        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nztFillColorMapped(args.vg, nvgRGB(0xbb, 0xbb, 0xbb));
-        nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.5f, text.c_str(), NULL);
-    }
-};
-
-struct JAmberBtn : app::ParamWidget, oled::StateRedirect {
-    SynTHBloKJam* jam = NULL;
-    const char* label = "";
-    bool latch = false, green = false;
-    int jack = -1;
-    float fontSize = 8.f;
-    JAmberBtn() { box.size = mm2px(Vec(10.25f, 6.f)); }
-    bool jackPatched() { return jam && jack >= 0 && jam->inputs[jack].isConnected(); }
-    bool lit() {
-        if (!jam) return green;
-        if (jack == SynTHBloKJam::RESET_INPUT && jam->resetFlash > 0.f) return true;
-        if (stateId >= 0) return jam->params[stateId].getValue() > 0.5f;
-        ParamQuantity* pq = getParamQuantity();
-        return pq && pq->getValue() > 0.5f;
-    }
-    void draw(const DrawArgs& args) override {
-        bool on = lit();
-        if (nztTransportKey(args, box.size, label, on, fontSize, jackPatched())) return;
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, box.size.x, box.size.y, 1.4f);
-        nvgFillColor(args.vg, on ? m1Acc() : m1Off());
-        nvgFill(args.vg);
-        if (jackPatched()) {
-            nvgBeginPath(args.vg);
-            nvgCircle(args.vg, box.size.x - 2.6f, 2.6f, 1.3f);
-            nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
-            nvgFill(args.vg);
-        }
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (!font) return;
-        nvgFontFaceId(args.vg, font->handle);
-        nvgFontSize(args.vg, fontSize);
-        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
-        nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.5f, label, NULL);
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            if (module && getParamQuantity() && e.button == GLFW_MOUSE_BUTTON_LEFT) APP->scene->rack->setTouchedParam(this);
-            if (ParamQuantity* pq = getParamQuantity()) pq->setValue(latch && stateId < 0 ? (pq->getValue() > 0.5f ? 0.f : 1.f) : 1.f);
-            e.consume(this);
-            return;
-        }
-        ParamWidget::onButton(e);
-    }
-    void onDragStart(const DragStartEvent& e) override {}
-    void onDragEnd(const DragEndEvent& e) override {
-        if ((!latch || stateId >= 0) && e.button == GLFW_MOUSE_BUTTON_LEFT)
-            if (ParamQuantity* pq = getParamQuantity()) pq->setValue(0.f);
-    }
-};
-
-struct M1RandBtn : app::ParamWidget {
-    json_t* undoOld = NULL;
-    int undoWait = -1;
-    M1RandBtn() { box.size = mm2px(Vec(6.6f, 6.6f)); }
-    ~M1RandBtn() { if (undoOld) json_decref(undoOld); }
-    void drawLayer(const DrawArgs& args, int layer) override {
-        ParamWidget::drawLayer(args, layer);
-        if (layer != 1) return;
-        ParamQuantity* pq = getParamQuantity();
-        bool held = pq && pq->getValue() > 0.5f;
-        drawColorButton(args, box.size, 0, held, 0, 6.f);
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (!font) return;
-        nvgFontFaceId(args.vg, font->handle);
-        nvgFontSize(args.vg, 6.f);
-        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, held ? nvgRGB(0x10, 0x10, 0x10) : nvgRGB(0xbb, 0xbb, 0xbb));
-        nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.5f, "RAND", NULL);
-    }
-    void step() override {
-        ParamWidget::step();
-        if (undoWait > 0) { undoWait--; return; }
-        if (undoWait == 0) {
-            undoWait = -1;
-            if (module && undoOld) {
-                history::ModuleChange* h = new history::ModuleChange;
-                h->name = "MTX-1 random pattern";
-                h->moduleId = module->id;
-                h->oldModuleJ = undoOld;
-                h->newModuleJ = module->toJson();
-                APP->history->push(h);
-                undoOld = NULL;
-            }
-        }
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            if (module && getParamQuantity() && e.button == GLFW_MOUSE_BUTTON_LEFT) APP->scene->rack->setTouchedParam(this);
-            if (module) { if (undoOld) json_decref(undoOld); undoOld = module->toJson(); undoWait = -1; }
-            if (ParamQuantity* pq = getParamQuantity()) pq->setValue(1.f);
-            e.consume(this);
-            return;
-        }
-        ParamWidget::onButton(e);
-    }
-    void onDragStart(const DragStartEvent& e) override {}
-    void onDragEnd(const DragEndEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT) {
-            if (ParamQuantity* pq = getParamQuantity()) pq->setValue(0.f);
-            if (undoOld) undoWait = 3;
-        }
-    }
-};
-
-struct M1DirScreen : app::ParamWidget {
-    SynTHBloKJam* jam = NULL;
-    void draw(const DrawArgs& args) override {
-        m1ScreenBox(args, box.size.x, box.size.y, 1.6f);
-    }
-    void drawLayer(const DrawArgs& args, int layer) override {
-        ParamWidget::drawLayer(args, layer);
-        if (layer != 1) return;
-        static const char* N[4] = {"FWD", "REV", "PING", "RAND"};
-        int d = jam ? jam->dirNow : 0;
-        bool cv = jam && jam->inputs[SynTHBloKJam::DIR_INPUT].isConnected();
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (!font) return;
-        nvgFontFaceId(args.vg, font->handle);
-        nvgFontSize(args.vg, 8.5f);
-        nvgTextLetterSpacing(args.vg, 1.f);
-        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, m1Txt());
-        nvgText(args.vg, box.size.x * 0.5f, box.size.y * 0.53f, N[d], NULL);
-        if (cv) {
-            nvgFontSize(args.vg, 5.f);
-            nvgTextLetterSpacing(args.vg, 0.3f);
-            nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
-            nvgFillColor(args.vg, m1Dim());
-            nvgText(args.vg, box.size.x - 2.f, box.size.y * 0.53f, "CV", NULL);
-        }
-    }
-    void step(int by) {
-        if (jam && jam->inputs[SynTHBloKJam::DIR_INPUT].isConnected()) return;
-        if (ParamQuantity* pq = getParamQuantity()) pq->setValue((float) ((((int) std::round(pq->getValue()) + by) % 4 + 4) % 4));
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.action == GLFW_PRESS && (e.button == GLFW_MOUSE_BUTTON_LEFT || e.button == GLFW_MOUSE_BUTTON_RIGHT)) {
-            if (module && getParamQuantity() && e.button == GLFW_MOUSE_BUTTON_LEFT) APP->scene->rack->setTouchedParam(this);
-            step(e.button == GLFW_MOUSE_BUTTON_LEFT ? 1 : -1);
-            e.consume(this);
-            return;
-        }
-        ParamWidget::onButton(e);
-    }
-    void onHoverScroll(const HoverScrollEvent& e) override { step(e.scrollDelta.y > 0.f ? 1 : -1); e.consume(this); }
-};
-
-struct M1KnobWire : TransparentWidget {
-    float jx = 0.f, jy = 0.f, jr = 0.f, ex = 0.f, ey = 0.f;
-    void draw(const DrawArgs& args) override {
-        NVGcontext* vg = args.vg;
-        float x0 = jx + jr, y0 = jy;
-        for (int pass = 0; pass < 2; pass++) {
-            nvgBeginPath(vg);
-            nvgMoveTo(vg, x0, y0);
-            nvgBezierTo(vg, x0 + (ex - x0) * 0.6f, y0 + 2.f, ex, ey - (ey - y0) * 0.6f, ex, ey);
-            nvgStrokeColor(vg, pass ? nvgRGBA(255, 170, 60, 220) : nvgRGBA(255, 122, 0, 60));
-            nvgStrokeWidth(vg, pass ? 1.1f : 3.5f);
-            nvgStroke(vg);
-        }
-        nvgBeginPath(vg); nvgCircle(vg, ex, ey, 1.6f); nvgFillColor(vg, nvgRGB(255, 170, 60)); nvgFill(vg);
-    }
-};
-
-struct M1LinkScreen : OpaqueWidget {
-    SynTHBloKJam* module = NULL;
-    static constexpr float TOP = 0.26f;
-    void draw(const DrawArgs& args) override {
-        m1ScreenBox(args, box.size.x, box.size.y, 1.6f);
-    }
-    void drawLayer(const DrawArgs& args, int layer) override {
-        if (layer != 1) return;
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (!font) return;
-        NVGcontext* vg = args.vg;
-        float W = box.size.x, H = box.size.y, rowH = H * (1.f - TOP) / 4.f;
-        int mask = module ? module->linkMask : 5;
-        nvgFontFaceId(vg, font->handle);
-        nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFontSize(vg, 5.5f); nvgTextLetterSpacing(vg, 0.6f);
-        nvgFillColor(vg, m1Dim());
-        nvgText(vg, W * 0.5f, H * TOP * 0.55f, "LINK", NULL);
-        static const char* N[4] = {"TEMPO", "SWING", "LENGTH", "CHANCE"};
         for (int i = 0; i < 4; i++) {
-            bool on = mask >> i & 1;
-            float y = H * TOP + rowH * (i + 0.5f);
-            nvgBeginPath(vg); nvgCircle(vg, 4.f, y, 1.4f);
-            if (on) { nvgFillColor(vg, m1Acc()); nvgFill(vg); }
-            else { nvgStrokeColor(vg, m1Grey(0x9a, 153)); nvgStrokeWidth(vg, 0.6f); nvgStroke(vg); }
-            nvgFontSize(vg, 5.8f); nvgTextLetterSpacing(vg, 0.3f);
-            nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-            nvgFillColor(vg, on ? m1Txt() : m1Grey(0x9a, 191));
-            nvgText(vg, 7.5f, y, N[i], NULL);
-        }
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (module && e.action == GLFW_PRESS && e.button == GLFW_MOUSE_BUTTON_LEFT) {
-            float H = box.size.y, rowH = H * (1.f - TOP) / 4.f;
-            int i = (int) ((e.pos.y - H * TOP) / rowH);
-            if (e.pos.y >= H * TOP && i >= 0 && i < 4) module->linkMask ^= 1 << i;
-            e.consume(this);
-            return;
-        }
-        OpaqueWidget::onButton(e);
-    }
-};
-
-struct M1Screen : TransparentWidget {
-    float split = 0.f;
-    void drawLayer(const DrawArgs& args, int layer) override {
-        if (layer != 1) return;
-        float W = box.size.x, H = box.size.y;
-        m1ScreenBox(args, W, H, 2.f);
-        nvgBeginPath(args.vg);
-        nvgMoveTo(args.vg, 5.f, split); nvgLineTo(args.vg, W - 5.f, split);
-        nvgStrokeWidth(args.vg, 0.8f);
-        nvgStrokeColor(args.vg, m1Grey(0xb4, 70));
-        nvgStroke(args.vg);
-    }
-};
-
-template <class M>
-struct M1LoopArrow : app::ParamWidget {
-    M* mod = NULL;
-    int dir = 1;
-    int maxLen = 8;
-    float flash = 0.f;
-    void draw(const DrawArgs& args) override {
-        float W = box.size.x, H = box.size.y;
-        bool on = flash > 0.f;
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 1.4f);
-        nvgFillColor(args.vg, on ? m1Acc() : m1Off());
-        nvgFill(args.vg);
-        float cx = W * 0.5f, cy = H * 0.5f, s = std::min(W, H) * 0.22f;
-        nvgBeginPath(args.vg);
-        nvgMoveTo(args.vg, cx, cy - dir * s);
-        nvgLineTo(args.vg, cx + s * 1.2f, cy + dir * s);
-        nvgLineTo(args.vg, cx - s * 1.2f, cy + dir * s);
-        nvgClosePath(args.vg);
-        nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
-        nvgFill(args.vg);
-        flash = std::max(0.f, flash - 0.1f);
-        ParamWidget::draw(args);
-    }
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            mmPress();
-            flash = 1.f;
-            e.consume(this);
-        }
-    }
-    void mmPress() { if (mod && getParamQuantity()) { APP->scene->rack->setTouchedParam(this); getParamQuantity()->setValue(1.f); } }
-    void onDragEnd(const DragEndEvent& e) override { if (getParamQuantity()) getParamQuantity()->setValue(0.f); }
-    void onDoubleClick(const DoubleClickEvent& e) override {}
-};
-
-template <class M>
-struct M1LoopDisplay : OpaqueWidget {
-    M* module = NULL;
-    int maxLen = 8;
-    int len() { return module ? clamp((int)module->params[M::LEN_PARAM].getValue(), 1, maxLen) : 6; }
-    int half() { return (maxLen > 8 && module && module->step >= 8) ? 8 : 0; }
-    void draw(const DrawArgs& args) override {
-        float W = box.size.x, H = box.size.y;
-        m1ScreenBox(args, W, H, 2.f);
-        int n = len();
-        int step = module ? module->step : 2;
-        bool run = module ? module->running : true;
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        float top = 2.f;
-        if (font) {
-            char b[4]; snprintf(b, sizeof b, "%d", n);
-            nvgFontFaceId(args.vg, font->handle);
-            nvgFontSize(args.vg, 11.f);
-            nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
-            nvgFillColor(args.vg, m1Txt());
-            nvgText(args.vg, W * 0.5f, top, b, NULL);
-            top += 12.f;
-        }
-
-        float ch = (H - top - 2.f) / 8.f;
-        int off = half();
-        for (int i = 0; i < 8; i++) {
-            bool in = i + off < n, head = run && step == i + off;
+            const float y = H * TOP + rh * (i + 0.4f);
             nvgBeginPath(args.vg);
-            nvgRoundedRect(args.vg, 3.f, top + i * ch + 0.6f, W - 6.f, ch - 1.2f, 0.8f);
-            nvgFillColor(args.vg, head ? nvgRGBA(255, 255, 255, 235) : in ? m1Acc(220) : m1Off());
-            nvgFill(args.vg);
+            nvgCircle(args.vg, 4.6f, y, 1.5f);
+            if (mask >> i & 1) { nvgFillColorRaw(args.vg, nvgRGB(0xff, 0x7a, 0x00)); nvgFill(args.vg); }
+            else { nvgStrokeColorRaw(args.vg, nvgRGB(0xb0, 0xb0, 0xb0)); nvgStrokeWidth(args.vg, 0.6f); nvgStroke(args.vg); }
+            nvgFillColor(args.vg, nvgRGB(0xe6, 0xe6, 0xe6));
+            nvgText(args.vg, 8.6f, y, name[i], NULL);
         }
-    }
-
-    void onButton(const ButtonEvent& e) override {
-        if (e.button == GLFW_MOUSE_BUTTON_LEFT && e.action == GLFW_PRESS) {
-            float top = 14.f, ch = (box.size.y - top - 2.f) / 8.f;
-            if (module && e.pos.y >= top) {
-                int i = clamp((int)((e.pos.y - top) / ch), 0, 7);
-
-                module->paramQuantities[M::LEN_PARAM]->setValue((float)(i + 1 + half()));
-            }
-            e.consume(this);
-        }
-    }
-};
-
-struct JClockDisplay : OpaqueWidget {
-    SynTHBloKJam* module = NULL;
-    void nudge(float d) {
-        if (!module || module->inputs[SynTHBloKJam::CLOCK_INPUT].isConnected()) return;
-        ParamQuantity* q = module->paramQuantities[SynTHBloKJam::BPM_PARAM];
-        q->setValue(clamp(q->getValue() + d, 40.f, 240.f));
     }
     void onButton(const ButtonEvent& e) override {
-        if (e.action == GLFW_PRESS && (e.button == GLFW_MOUSE_BUTTON_LEFT || e.button == GLFW_MOUSE_BUTTON_RIGHT) && module
-            && !module->inputs[SynTHBloKJam::CLOCK_INPUT].isConnected()) {
-            nudge(e.button == GLFW_MOUSE_BUTTON_LEFT ? 1.f : -1.f);
-            e.consume(this);
-            return;
-        }
-        OpaqueWidget::onButton(e);
-    }
-    void onHoverScroll(const HoverScrollEvent& e) override {
-        if (module && !module->inputs[SynTHBloKJam::CLOCK_INPUT].isConnected()) { nudge(e.scrollDelta.y > 0.f ? 1.f : -1.f); e.consume(this); return; }
-        OpaqueWidget::onHoverScroll(e);
-    }
-    void drawLayer(const DrawArgs& args, int layer) override {
-        if (layer != 1) return;
-        float W = box.size.x, H = box.size.y;
-
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (font) {
-            NVGcolor amb = m1Txt(), dim = m1Dim();
-            float bigFont = std::max(11.f, H * 0.3f), smallFont = std::max(8.f, H * 0.2f);
-            char bpm[24] = "--- BPM", info[32] = "NO CLOCK";
-            bool run = module ? module->running : true;
-            if (!module) snprintf(bpm, sizeof bpm, "120.0 BPM");
-            else if (!module->inputs[SynTHBloKJam::CLOCK_INPUT].isConnected()) {
-                snprintf(bpm, sizeof bpm, "%.0f BPM", module->params[SynTHBloKJam::BPM_PARAM].getValue());
-                int len = clamp((int)module->params[SynTHBloKJam::LEN_PARAM].getValue(), 1, 8);
-                snprintf(info, sizeof info, "INT  STEP %d/%d", module->step + 1, len);
-            }
-            else if (module->inputs[SynTHBloKJam::CLOCK_INPUT].isConnected()) {
-                if (module->clockPeriod > 0.f && module->sinceClock < 2.f)
-                    snprintf(bpm, sizeof bpm, "%.1f BPM", 60.f / (module->clockPeriod * 4.f));
-                int len = clamp((int)module->params[SynTHBloKJam::LEN_PARAM].getValue(), 1, 8);
-                snprintf(info, sizeof info, "STEP %d/%d", module->step + 1, len);
-            }
-            nvgFontFaceId(args.vg, font->handle);
-            nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-            nvgFontSize(args.vg, bigFont);
-            nvgFillColor(args.vg, amb);
-            nvgText(args.vg, 5.f, H * 0.27f, bpm, NULL);
-            nvgFontSize(args.vg, smallFont);
-            nvgFillColor(args.vg, dim);
-            nvgText(args.vg, 5.f, H * 0.57f, info, NULL);
-            nvgTextAlign(args.vg, NVG_ALIGN_RIGHT | NVG_ALIGN_MIDDLE);
-            nvgFillColor(args.vg, run ? m1Acc() : dim);
-            nvgText(args.vg, W - 5.f, H * 0.57f, run ? "RUN" : "STOP", NULL);
-
-            int bk = module ? module->bank() : 0;
-            bool bip = module && module->params[SynTHBloKJam::RANGE_PARAM].getValue() > 0.5f;
-            char st[64]; snprintf(st, sizeof st, "STRIPS -> JACKS  |  BANK %c  |  %s", 'A' + bk, bip ? "+/-5 V" : "0-10 V");
-            nvgTextAlign(args.vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-            nvgFontSize(args.vg, 6.5f);
-            nvgTextLetterSpacing(args.vg, 0.3f);
-            nvgFillColor(args.vg, dim);
-            nvgText(args.vg, 5.f, H * 0.86f, st, NULL);
-        }
+        if (e.action != GLFW_PRESS || e.button != GLFW_MOUSE_BUTTON_LEFT) { OpaqueWidget::onButton(e); return; }
+        const float t = box.size.y * TOP - 2.f;
+        if (module && e.pos.y >= t) module->linkMask ^= 1 << clamp((int) ((e.pos.y - t) / (box.size.y * (1.f - TOP) / 4.f)), 0, 3);
+        e.consume(this);
     }
 };
 
-struct JKnobRing : TransparentWidget {
-    SynTHBloKJam* module = NULL;
-    JKnobRing() { box.size = mm2px(Vec(19.f, 19.f)); }
-    void drawLayer(const DrawArgs& args, int layer) override {
-        if (layer != 1) return;
-        float v = module ? module->params[SynTHBloKJam::KNOB_PARAM].getValue() : 0.6f;
-        float cx = box.size.x * 0.5f, cy = box.size.y * 0.5f, rr = box.size.x * 0.5f - 2.f;
-        float a0 = M_PI * 0.75f, a1 = M_PI * 2.25f;
-        nvgBeginPath(args.vg);
-        nvgArc(args.vg, cx, cy, rr, a0, a1, NVG_CW);
-        nvgStrokeColor(args.vg, m1Grey(0xb4, 40));
-        nvgStrokeWidth(args.vg, 2.f);
-        nvgStroke(args.vg);
-        if (v > 0.001f) {
-            nvgBeginPath(args.vg);
-            nvgArc(args.vg, cx, cy, rr, a0, a0 + (a1 - a0) * v, NVG_CW);
-            nvgStrokeColor(args.vg, m1Acc(235));
-            nvgStrokeWidth(args.vg, 2.f);
-            nvgStroke(args.vg);
-        }
-    }
-};
-
-struct M1Title : TransparentWidget {
-    void draw(const DrawArgs& args) override {
-        nztHeaderTitle(args.vg, this, "MTX-1", "JAM SEQUENCER");
-    }
-};
-
-struct M1Cell : oled::Cell {
-    void drawLayer(const DrawArgs& args, int layer) override {
-        app::ParamWidget::drawLayer(args, layer);
-        if (layer != 1) return;
-        bool on = lit();
-        float W = box.size.x, H = box.size.y;
-        nvgBeginPath(args.vg);
-        nvgRoundedRect(args.vg, 0.f, 0.f, W, H, 1.2f);
-        nvgFillColor(args.vg, on ? m1Acc() : m1Off());
-        nvgFill(args.vg);
-        if (module && jack >= 0 && module->inputs[jack].isConnected()) {
-            nvgBeginPath(args.vg);
-            nvgCircle(args.vg, W - 2.4f, 2.4f, 1.1f);
-            nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
-            nvgFill(args.vg);
-        }
-        std::shared_ptr<window::Font> font = APP->window->uiFont;
-        if (!font) return;
-        nvgFontFaceId(args.vg, font->handle);
-        nvgFontSize(args.vg, fontSize);
-        nvgTextAlign(args.vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(args.vg, on ? m1Ink() : m1Txt());
-        nvgText(args.vg, W * 0.5f, H * 0.5f, label, NULL);
-    }
-};
-
-struct SynTHBloKJamWidget : ModuleWidget {
-
-    void draw(const DrawArgs& args) override { NztFireMode fireMode; ModuleWidget::draw(args); }
-    void drawLayer(const DrawArgs& args, int layer) override { NztFireMode fireMode; ModuleWidget::drawLayer(args, layer); }
-    Widget* firstRowKnob = NULL;
-    void onButton(const ButtonEvent& e) override {
-        SynTHBloKJam* m = getModule<SynTHBloKJam>();
-        if (m && e.action == GLFW_PRESS && m->jam.wasEnabled) jamown::claim(m->id);
-        ModuleWidget::onButton(e);
-    }
-    SynTHBloKJamWidget(SynTHBloKJam* module) {
-        setModule(module);
-        setPanel(APP->window->loadSvg(asset::plugin(pluginInstance, "res/SynTHBloKJam.svg")));
-        {
-            M1Title* t = createWidget<M1Title>(mm2px(Vec(11.5f, 0.f)));
-            t->box.size = mm2px(Vec(115.f, 7.f));
-            addChild(t);
-        }
-        using namespace rack::componentlibrary;
-        const float PW = 127.0f;
-        (void)PW;
-        addStdScrews(this);
-        addNztFooter(this);
-        addLightSwap(this, "res/SynTHBloKJam.svg");
-
-        auto label = [&](float cx, float cy, const char* text) {
-            JLabel* l = createWidget<JLabel>(mm2px(Vec(cx - 12.f, cy - 2.f)));
-            l->box.size = mm2px(Vec(24.f, 4.f)); l->text = text;
-            addChild(l);
-        };
-
-        auto colX = [](int c) { return 4.9f + 7.4f * c; };
-        for (int p = 0; p < 8; p++) {
-            JPatBtn* pb = createWidget<JPatBtn>(mm2px(Vec(colX(p), 10.5f)));
-            pb->mod = module;
-                pb->module = module; pb->paramId = SynTHBloKJam::MM_PAT_PARAM + p; pb->initParamQuantity(); pb->p = p;
-            addParam(pb);
-        }
-        for (int r = 0; r < 8; r++)
-            for (int c = 0; c < 8; c++) {
-                JSPad* p = createWidget<JSPad>(mm2px(Vec(colX(c), 19.5f + 7.4f * r)));
-                p->mod = module;
-                p->module = module; p->paramId = SynTHBloKJam::MM_PAD_PARAM + r * 8 + c; p->initParamQuantity(); p->r = r; p->c = c;
-                addParam(p);
-            }
-        label(69.6f, 13.8f, "OUT");
-
-        label(69.6f, 81.6f, "LOOP");
-        {
-            M1LoopArrow<SynTHBloKJam>* up = createWidget<M1LoopArrow<SynTHBloKJam>>(mm2px(Vec(66.1f, 85.5f)));
-            up->box.size = mm2px(Vec(7.f, 6.6f)); up->mod = module;
-            up->module = module; up->paramId = SynTHBloKJam::MM_LEN_PARAM + 0; up->initParamQuantity(); up->dir = 1;
-            addParam(up);
-            M1LoopDisplay<SynTHBloKJam>* ld = createWidget<M1LoopDisplay<SynTHBloKJam>>(mm2px(Vec(66.1f, 93.5f)));
-            ld->box.size = mm2px(Vec(7.f, 20.8f)); ld->module = module;
-            addChild(ld);
-            M1LoopArrow<SynTHBloKJam>* dn = createWidget<M1LoopArrow<SynTHBloKJam>>(mm2px(Vec(66.1f, 115.1f)));
-            dn->box.size = mm2px(Vec(7.f, 6.f)); dn->mod = module;
-            dn->module = module; dn->paramId = SynTHBloKJam::MM_LEN_PARAM + 1; dn->initParamQuantity(); dn->dir = -1;
-            addParam(dn);
-        }
-        for (int r = 0; r < 8; r++)
-            addOutput(createOutputCentered<SmallJack>(mm2px(Vec(69.6f, 22.8f + 7.4f * r)), module, SynTHBloKJam::TRIG_OUTPUT + r));
-        for (int i = 0; i < 8; i++) {
-            addOutput(createOutputCentered<SmallJack>(mm2px(Vec(colX(i) + 3.3f, 81.6f)), module, SynTHBloKJam::STRIP_OUTPUT + i));
-            JBankSq* q = createWidget<JBankSq>(mm2px(Vec(colX(i), 85.5f)));
-            q->box.size = mm2px(Vec(6.6f, 6.6f));
-            q->mod = module;
-                q->module = module; q->paramId = SynTHBloKJam::MM_BANK_PARAM + i; q->initParamQuantity(); q->b = i;
-            addParam(q);
-            JStrip* s = createWidget<JStrip>(mm2px(Vec(colX(i) + 0.9f, 93.5f)));
-            s->box.size = mm2px(Vec(4.8f, 27.6f));
-            s->mod = module;
-                s->module = module; s->paramId = SynTHBloKJam::MM_STRIP_PARAM + i; s->initParamQuantity(); s->idx = i;
-            addParam(s);
-        }
-
-        const float RX = 78.f, RW = 45.6f, RC = RX + RW * 0.5f;
-        M1Screen* scr = createWidget<M1Screen>(mm2px(Vec(RX, 10.5f)));
-        scr->box.size = mm2px(Vec(RW, 32.f)); scr->split = mm2px(19.f);
-        addChild(scr);
-        JMidiDisplay* md = createWidget<JMidiDisplay>(mm2px(Vec(RX, 10.5f)));
-        md->box.size = mm2px(Vec(RW, 18.f)); md->bare = true;
-        md->in = module ? &module->midiIn : NULL;
-        md->out = module ? &module->midiOut : NULL;
-        addChild(md);
-        JClockDisplay* cd = createWidget<JClockDisplay>(mm2px(Vec(RX, 30.5f)));
-        cd->box.size = mm2px(Vec(RW, 12.f)); cd->module = module;
-        addChild(cd);
-        {
-            M1Cell* mc = createParam<M1Cell>(mm2px(Vec(RX + RW - 11.f, 31.4f)), module, SynTHBloKJam::MIDI_ON_PARAM);
-            mc->box.size = mm2px(Vec(9.f, 4.2f)); mc->module = module; mc->label = "MIDI"; mc->latch = true; mc->green = true;
-            addParam(mc);
-        }
-
-        struct BtnDef { const char* label; int param; bool latch, green; int jack; };
-        const BtnDef defs[5] = {
-            {"LEARN", SynTHBloKJam::LEARN_PARAM, true, false, -1},
-            {"CLEAR", SynTHBloKJam::CLEAR_PARAM, false, false, -1},
-            {"RUN", SynTHBloKJam::RUN_PARAM, true, true, SynTHBloKJam::RUN_INPUT},
-            {"RESET", SynTHBloKJam::RESET_PARAM, false, false, SynTHBloKJam::RESET_INPUT},
-            {"\xC2\xB1" "5V", SynTHBloKJam::RANGE_PARAM, true, false, -1}};
-        for (int i = 0; i < 5; i++) {
-            JAmberBtn* b = createParam<JAmberBtn>(mm2px(Vec(RX + 9.3f * i, 115.1f)), module, defs[i].param);
-            b->box.size = mm2px(Vec(8.4f, 6.f));
-            b->fontSize = 6.5f;
-            b->jam = module; b->label = defs[i].label; b->latch = defs[i].latch;
-            b->green = defs[i].green; b->jack = defs[i].jack;
-            addParam(b);
-        }
-
-        addParam(createParam<M1RandBtn>(mm2px(Vec(69.6f - 3.3f, 10.5f)), module, SynTHBloKJam::RAND_PARAM));
-
-        {
-            const int KP[4] = {SynTHBloKJam::BPM_PARAM, SynTHBloKJam::SWING_PARAM, SynTHBloKJam::LEN_PARAM, SynTHBloKJam::CHANCE_PARAM};
-            const char* KN[4] = {"TEMPO", "SWING", "LENGTH", "CHANCE"};
-            for (int i = 0; i < 4; i++) {
-                float x = RX + RW * (i + 0.5f) / 4.f;
-                ParamWidget* kw = createParamCentered<NztGK_S>(mm2px(Vec(x, 50.f)), module, KP[i]);
-                if (i == 0) firstRowKnob = kw;
-                addParam(kw);
-                label(x, 56.f, KN[i]);
-            }
-
-            M1DirScreen* d = createParam<M1DirScreen>(mm2px(Vec(RC - 7.5f, 61.4f)), module, SynTHBloKJam::DIR_PARAM);
-            d->box.size = mm2px(Vec(15.f, 5.2f));
-            d->jam = module;
-            addParam(d);
-            const float JC = RX + RW * 3.5f / 4.f;
-            addInput(createInputCentered<SmallJack>(mm2px(Vec(JC, 64.f)), module, SynTHBloKJam::DIR_INPUT));
-            label(JC, 68.6f, "DIR");
-
-            addParam(createParamCentered<NztGK_S>(mm2px(Vec(RX + RW * 0.5f / 4.f, 63.6f)), module, SynTHBloKJam::ACCENT_PARAM));
-            label(RX + RW * 0.5f / 4.f, 68.6f, "ACCENT");
-            addOutput(createOutputCentered<SmallJack>(mm2px(Vec(JC, 95.f)), module, SynTHBloKJam::ACC_OUTPUT));
-            label(JC, 99.6f, "ACC");
-        }
-
-        const float KY = 81.f;
-        JKnobRing* ring = createWidgetCentered<JKnobRing>(mm2px(Vec(RC, KY)));
-        ring->module = module;
-        addChild(ring);
-        addParam(createParamCentered<NztGK_L>(mm2px(Vec(RC, KY)), module, SynTHBloKJam::KNOB_PARAM));
-        label(RC, KY + 12.5f, "JAM KNOB");
-
-        {
-            M1LinkScreen* ls = createWidget<M1LinkScreen>(mm2px(Vec(RX + 0.6f, KY - 9.f)));
-            ls->box.size = mm2px(Vec(11.f, 18.f)); ls->module = module;
-            addChild(ls);
-            const float JC = RX + RW * 3.5f / 4.f;
-            addOutput(createOutputCentered<SmallJack>(mm2px(Vec(JC, KY)), module, SynTHBloKJam::KNOB_OUTPUT));
-            label(JC, KY + 5.3f, "KNOB CV");
-            M1KnobWire* kw = new M1KnobWire;
-            kw->box.pos = mm2px(Vec(RX, KY - 12.f)); kw->box.size = mm2px(Vec(RW, 24.f));
-            kw->jx = mm2px(RC - RX); kw->jy = mm2px(12.f); kw->jr = mm2px(9.5f);
-            kw->ex = mm2px(JC - RX - 3.4f); kw->ey = mm2px(12.f);
-            if (firstRowKnob) addChildBelow(kw, firstRowKnob); else addChild(kw);
-        }
-
-        const char* JNAME[4] = {"RUN", "RESET", "CLOCK", "CLK OUT"};
-        for (int i = 0; i < 4; i++) {
-            float x = RX + RW * (i + 0.5f) / 4.f;
-            label(x, 105.5f, JNAME[i]);
-            if (i < 3) {
-                const int JIN[3] = {SynTHBloKJam::RUN_INPUT, SynTHBloKJam::RESET_INPUT, SynTHBloKJam::CLOCK_INPUT};
-                addInput(createInputCentered<SmallJack>(mm2px(Vec(x, 110.5f)), module, JIN[i]));
-            } else {
-                addOutput(createOutputCentered<SmallJack>(mm2px(Vec(x, 110.5f)), module, SynTHBloKJam::CLOCK_OUTPUT));
-            }
-        }
-        oled::redirectRun(this, SynTHBloKJam::RUN_PARAM, SynTHBloKJam::MM_RUN_PARAM);
+struct SynTHBloKJamWidget : MlWidget {
+    SynTHBloKJamWidget(LM* m) {
+        face(m, "res/NztMtx1Look.svg", "MTX-1", "JAM SEQUENCER");
+        left(m);
+        cap(3, 0, LM::MIDI_ON_PARAM, "MIDI", nztBankCol(2), true, true);
+        cap(0, 1, LM::DIR_PARAM, "DIR", kFsGrey, false)->count = 4;
+        cap(1, 1, LM::LEARN_PARAM, "LEARN", kFsGrey, true);
+        cap(2, 1, LM::RANGE_PARAM, "\xC2\xB1" "5V", kFsGrey, true);
+        title(747.f, 160.4f, "TIMING");
+        knob(777.f, 194.f, LM::BPM_PARAM, "TEMPO", 224.5f, true, 0.5f);
+        knob(823.f, 194.f, LM::SWING_PARAM, "SWING", 216.5f, false, 0.1f, 0.1f);
+        knob(855.5f, 194.f, LM::LEN_PARAM, "LENGTH", 216.5f, false, 0.9f, 0.1f);
+        knob(888.f, 194.f, LM::CHANCE_PARAM, "CHANCE", 216.5f, false, 0.9f, 0.1f);
+        title(747.f, 251.f, "JAM KNOB");
+        M1Link* ls = createWidget<M1Link>(mp(748.f + S, 269.f));
+        ls->box.size = mp(39.f, 51.f); ls->module = m;
+        fsAddScreen(this, ls);
+        dlTurn(this, m, mp(824.5f + S, 297.5f), LM::KNOB_PARAM, true, 1.f, 0.8f);
+        knob(879.f, 297.5f, LM::ACCENT_PARAM, "ACCENT", 319.5f, false, 0.25f);
+        in(764.f, 371.f, LM::CLOCK_INPUT, "CLK I");
+        out(804.3f, 371.f, LM::CLOCK_OUTPUT, "CLK O");
+        in(844.6f, 371.f, LM::RESET_INPUT, "RST");
+        in(884.9f, 371.f, LM::RUN_INPUT, "RUN");
+        out(764.f, 410.f, LM::ACC_OUTPUT, "ACC");
+        out(804.3f, 410.f, LM::KNOB_OUTPUT, "KNOB");
+        in(844.6f, 410.f, LM::DIR_INPUT, "DIR");
+        oled::redirectRun(this, LM::RUN_PARAM, LM::MM_RUN_PARAM);
     }
 
     void appendContextMenu(Menu* menu) override {
