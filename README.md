@@ -3,7 +3,7 @@
 A free VCV Rack 2 module by **NoiZee ToyZ**, part of **[SynTHBloK](https://github.com/NoiZeeToyZ/SynTHBloK)**.
 
 > **To use it, install SynTHBloK.** This repo shows the module's code, pictures and history. The module itself ships
-> in SynTHBloK 2.4.3, the one free plugin with all 31 NoiZee ToyZ modules, so it never shows up twice in your rack.
+> in SynTHBloK 2.4.4, the one free plugin with all 31 NoiZee ToyZ modules, so it never shows up twice in your rack.
 > In VCV Rack: **Library**, search **SynTHBloK**, **Add**. Or download it from the [SynTHBloK releases](https://github.com/NoiZeeToyZ/SynTHBloK/releases).
 
 <img src="images/Jam.png" height="380" alt="MTX-1 in VCV Rack">
@@ -85,7 +85,7 @@ Right-click to pick another grid under **Controller**, or to change the colours 
 
 ## In this repo
 
-Module: **MTX-1**. Code as in SynTHBloK 2.4.3:
+Module: **MTX-1**. Code as in SynTHBloK 2.4.4:
 
 - [`src/BoldFont.hpp`](src/BoldFont.hpp)
 - [`src/FxEditScreen.hpp`](src/FxEditScreen.hpp)
